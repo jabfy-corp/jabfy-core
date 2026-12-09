@@ -61,6 +61,7 @@ def create_app() -> FastAPI:
     application.state.simulation_client = SimulationClient(settings.simulation_url)
 
     runtime = BusRuntime(load_config(settings.bus_config).policies, mqtt_broker=settings.mqtt_broker)
+    application.state.tts_url = settings.tts_url
     journal = RunJournal()
     journal.attach(runtime.bus)
     orchestrator = ActionOrchestrator(

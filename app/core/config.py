@@ -18,6 +18,7 @@ class Settings(BaseModel):
     llm_api_key: str | None = None
     llm_timeout: float = 120.0
     allowed_origins: list[str] = ["http://localhost:5173"]
+    tts_url: str = ""
     mqtt_broker: str = ""
     bus_config: str = str(DEFAULT_BUS_CONFIG)
     headless_model: str = ""
@@ -44,6 +45,7 @@ def get_settings() -> Settings:
         allowed_origins=[
             origin.strip() for origin in origins.split(",") if origin.strip()
         ],
+        tts_url=os.getenv("JABFY_TTS_URL", "").rstrip("/"),
         mqtt_broker=os.getenv("JABFY_MQTT_BROKER", "").strip(),
         bus_config=os.getenv("JABFY_BUS_CONFIG") or str(DEFAULT_BUS_CONFIG),
         headless_model=os.getenv("JABFY_HEADLESS_MODEL", "").strip(),
