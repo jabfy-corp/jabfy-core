@@ -9,11 +9,17 @@ La spécification complète des routes HTTP est générée par FastAPI : `http:/
 | GET | `/health` | `{"status": "ok", "service": "jabfy-core"}` |
 | GET | `/models` | Modèles disponibles sur le backend |
 | POST | `/prompt` | Lance une exécution : plan du modèle puis commandes vérifiées |
-| GET | `/prompts/{prompt_id}` | État d'une exécution et de ses étapes |
+| GET | `/prompts/{prompt_id}` | Étapes et réponse textuelle (`reply`), avec `audio_url` quand le TTS est configuré |
+| GET | `/prompts/{prompt_id}/audio` | Lecture de la réponse en WAV |
+| GET | `/tts/health` | Disponibilité du service vocal (`available`) |
 | GET | `/state` | Connexion MQTT et entités connues |
 | GET | `/audit/verify` | Vérifie la chaîne de hachage du journal d'audit |
 | GET | `/simulation/home` | Inventaire de la maison simulée |
 | POST | `/simulation/propose` | Proposition d'actions, sans exécution |
+
+Une question comme « Quelles lampes sont allumées ? » ou « Fais-moi un rapport sur le détecteur de fumée de la cuisine » donne une réponse à partir de l’inventaire. Pour une commande, la réponse tient compte des étapes confirmées ou refusées par le bus. Le client affiche le texte même si la synthèse est indisponible.
+
+Pour réécouter la réponse, le client utilise le même `audio_url`. Core transmet le texte enregistré au service configuré par `JABFY_TTS_URL`. Une demande audio pour un identifiant inconnu donne 404, une réponse en attente donne 409 et un service vocal désactivé ou indisponible donne 503.
 
 ### `GET /models`
 
