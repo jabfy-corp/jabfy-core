@@ -15,7 +15,7 @@ dependencies = [
     "pydantic>=2.10,<3.0",
     "python-dotenv>=1.0,<2.0",
     "uvicorn[standard]>=0.34,<1.0",
-    "jabfy-bus[mqtt] @ https://github.com/jabfy-corp/jabfy-bus/archive/c99d086c1189d60c75dbd9f68e1ef10e1b41f731.tar.gz",
+    "jabfy-bus[mqtt] @ https://github.com/jabfy-corp/jabfy-bus/archive/refs/tags/v0.1.0.tar.gz",
     "jabfy-guard @ https://github.com/jabfy-corp/jabfy-guard/archive/533c144b0049de74dfb1c185de77531ada3b6bd5.tar.gz",
 ]
 

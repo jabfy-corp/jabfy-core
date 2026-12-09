@@ -185,9 +185,10 @@ Any other command (blinds, air conditioning, locks…) is rejected by default.
 
 ## Dependency on jabfy-bus
 
-`pyproject.toml` pins `jabfy-bus[mqtt]` and `jabfy-guard` to a commit of their
-GitHub repositories. `pip install -e ".[dev]"` and `docker build -t jabfy-core .`
-fetch them, with no sibling checkout. To work on a local copy of the bus:
+`pyproject.toml` installs `jabfy-bus[mqtt]` from a release tag of its GitHub
+repository (`v0.1.0`), and pins `jabfy-guard` to a commit. To update the bus,
+change the version in the tag URL. `pip install -e ".[dev]"` and
+`docker build -t jabfy-core .` fetch them, with no sibling checkout. To work on a local copy of the bus:
 
 ```bash
 pip install -e ".[dev]" -e "../jabfy-bus[mqtt]"
