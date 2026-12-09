@@ -48,6 +48,14 @@ curl -X POST http://localhost:8000/prompt \
 
 ### `GET /prompts/{prompt_id}`
 
+Le champ `reply` contient le texte à afficher à l’utilisateur. Il vaut `null`
+pendant la planification. Une question sur la maison utilise l’inventaire courant
+et peut se terminer avec `status: "no_action"`, une réponse et une liste
+`steps` vide. Pour une commande, la confirmation est construite après le retour
+`executed` du bus. Si une séquence s’interrompt, la réponse distingue les étapes
+déjà exécutées de celle qui a échoué. Les clients peuvent afficher `error` en cas
+d’échec et conservent `explanation` pour le détail du plan.
+
 ```json
 {
   "id": "3f0c…",
@@ -74,6 +82,15 @@ curl -X POST http://localhost:8000/prompt \
 ```
 
 HTTP 404 pour une exécution inconnue ou sortie du journal. Les statuts sont décrits dans [Fonctionnement interne](fonctionnement.md#statuts).
+
+### Réponse vocale
+
+Si `JABFY_TTS_URL` est configurée et que le run a une réponse, sa représentation
+inclut `audio_url`. Le lecteur récupère cette URL relative au Core. Le Core envoie
+le texte exact de `reply` au service Kokoro et retourne un WAV mono. Cette requête
+ne relance pas le prompt ni ses actions. La synthèse se fait sur la réponse
+complète et une panne audio laisse le texte disponible. `GET /tts/health` expose
+le booléen `available`.
 
 ### `GET /state`
 
