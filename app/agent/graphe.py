@@ -1,26 +1,41 @@
-"""Graph assembly: construire_graphe(modele, bus, contexte, checkpointer) compiles the agent."""
-# Sample from the LangGraph quickstart: https://docs.langchain.com/oss/python/langgraph/quickstart#6-build-and-compile-the-agent
-from langgraph.graph import StateGraph, START, END
+"""Graph assembly: construire_graphe(modele, bus, contexte, checkpointer) compiles the agent.
+
+contexte -> reflechir -> agir -> (maison | guard | repondre); maison and guard return to agir.
+"""
+from langgraph.graph import END, START, StateGraph
+from langgraph.prebuilt import ToolNode
 
 from app.agent.etat import MessagesState
-from app.agent.noeuds import llm_call, tool_node
-from app.agent.routes import should_continue
+from app.agent.guard import construire_sous_graphe_guard
+from app.agent.noeuds import creer_noeuds
+from app.agent.outils import creer_outils
+from app.agent.routes import apres_agir
 
-# Build workflow
-agent_builder = StateGraph(MessagesState)
+BUDGET_APPELS = 8
+RECURSION_LIMIT = 40
 
-# Add nodes
-agent_builder.add_node("llm_call", llm_call)
-agent_builder.add_node("tool_node", tool_node)
 
-# Add edges to connect nodes
-agent_builder.add_edge(START, "llm_call")
-agent_builder.add_conditional_edges(
-    "llm_call",
-    should_continue,
-    ["tool_node", END]
-)
-agent_builder.add_edge("tool_node", "llm_call")
+def config_run(run_id: str) -> dict:
+    return {"configurable": {"thread_id": run_id, "run_id": run_id}, "recursion_limit": RECURSION_LIMIT}
 
-# Compile the agent
-agent = agent_builder.compile()
+
+def construire_graphe(modele, bus, contexte, checkpointer=None, *, journal=None,
+                      budget_appels: int = BUDGET_APPELS):
+    lectures, commander = creer_outils(contexte)
+    noeuds = creer_noeuds(modele, modele.bind_tools([*lectures, commander]), bus, contexte, budget_appels)
+
+    constructeur = StateGraph(MessagesState)
+    constructeur.add_node("contexte", noeuds["contexte"])
+    constructeur.add_node("reflechir", noeuds["reflechir"])
+    constructeur.add_node("agir", noeuds["agir"])
+    constructeur.add_node("maison", ToolNode(lectures, handle_tool_errors=True))
+    constructeur.add_node("guard", construire_sous_graphe_guard(bus, contexte, journal))
+    constructeur.add_node("repondre", noeuds["repondre"])
+    constructeur.add_edge(START, "contexte")
+    constructeur.add_edge("contexte", "reflechir")
+    constructeur.add_edge("reflechir", "agir")
+    constructeur.add_conditional_edges("agir", apres_agir, ["maison", "guard", "repondre"])
+    constructeur.add_edge("maison", "agir")
+    constructeur.add_edge("guard", "agir")
+    constructeur.add_edge("repondre", END)
+    return constructeur.compile(checkpointer=checkpointer)

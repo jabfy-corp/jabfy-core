@@ -1,36 +1,121 @@
-"""Graph nodes specific to the ReAct loop: modele, lecture, validation, repondre."""
-# Sample from the LangGraph quickstart: https://docs.langchain.com/oss/python/langgraph/quickstart#3-define-model-node
-# (model_with_tools is created lazily by outils.creer_modele_avec_outils; the system message text lives in prompt.py)
-from langchain_core.messages import SystemMessage, ToolMessage
+"""Nodes of the ReAct loop: contexte, reflechir, agir, repondre. None of them touches the bus
+except reflechir, which publishes the reasoning event; commands only go out through the guard subgraph."""
+import json
 
-from app.agent.outils import creer_modele_avec_outils, tools_by_name
-from app.agent.prompt import SYSTEM_PROMPT
+from jabfy_bus.core.message import Entity, Value, new_message
+from jabfy_bus.core.types import MessageType, TrustLevel
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
+from langgraph.config import get_config
+from pydantic import ValidationError
 
-def llm_call(state: dict):
-    """LLM decides whether to call a tool or not"""
-    model_with_tools = creer_modele_avec_outils()
+from app.agent.etat import MessagesState
+from app.agent.guard import INVALIDE, REFUSEE, EXECUTEE, ECHEC, identifiant_run
+from app.agent.outils import LotDeCommandes
+from app.agent.prompt import PROMPT_REFLEXION, construire_prompt
+from app.core.guard import SOURCE
+from app.schemas.simulation import ModelProposal
+from app.core.sanitize import sanitize_text, sanitize_tree
 
-    return {
-        "messages": [
-            model_with_tools.invoke(
-                [
-                    SystemMessage(
-                        content=SYSTEM_PROMPT
-                    )
-                ]
-                + state["messages"]
-            )
-        ],
-        "llm_calls": state.get('llm_calls', 0) + 1
-    }
+ARRET_BUDGET, ARRET_REPETITION = "budget", "repetition"
 
-# Sample from the LangGraph quickstart: https://docs.langchain.com/oss/python/langgraph/quickstart#4-define-tool-node
-def tool_node(state: dict):
-    """Performs the tool call"""
 
-    result = []
-    for tool_call in state["messages"][-1].tool_calls:
-        tool = tools_by_name[tool_call["name"]]
-        observation = tool.invoke(tool_call["args"])
-        result.append(ToolMessage(content=observation, tool_call_id=tool_call["id"]))
-    return {"messages": result}
+def _depuis_dernier_humain(messages: list) -> list:
+    for index in range(len(messages) - 1, -1, -1):
+        if isinstance(messages[index], HumanMessage):
+            return messages[index + 1:]
+    return messages
+
+
+def _signature(appel: dict) -> str:
+    return json.dumps([appel["name"], appel["args"]], sort_keys=True, ensure_ascii=False)
+
+
+def _lot_valide(args: dict) -> tuple[list[dict], list[dict]]:
+    """Return (batch, verdicts): a malformed batch becomes one 'invalide' verdict the model will read."""
+    try:
+        lot = LotDeCommandes.model_validate(args)
+        proposition = ModelProposal.model_validate(
+            {"explanation": lot.explication or "lot", "commands": [c.model_dump() for c in lot.commandes]}
+        )
+    except ValidationError as exc:
+        erreur = exc.errors()[0]
+        raison = f"Lot mal formé ({'.'.join(str(p) for p in erreur['loc'])}) : {erreur['msg']}."
+        return [], [{"device_id": None, "action": None, "params": {}, "delay_ms": 0,
+                     "verdict": INVALIDE, "raison": raison}]
+    return [c.model_dump() for c in proposition.commands], []
+
+
+def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int):
+    maison = contexte.model_dump(exclude={"devices": {"__all__": {"bus"}}})
+    prompt = construire_prompt(sanitize_tree(maison))
+
+    def contexte_noeud(state: MessagesState) -> dict:
+        return {"maison": maison, "appels_llm": 0, "statut": "", "lot": [], "courante": None,
+                "verdicts": [], "etapes": [{"type": "debut"}]}
+
+    async def reflechir(state: MessagesState) -> dict:
+        reponse = await modele.ainvoke(
+            [SystemMessage(content=prompt + "\n\n" + PROMPT_REFLEXION)] + state["messages"]
+        )
+        texte = reponse.content if isinstance(reponse.content, str) else str(reponse.content)
+        explication = sanitize_text(texte, multiline=True) or "Aucune explication."
+        run_id = identifiant_run(get_config())
+        bus.publish(new_message(
+            MessageType.EVENT, adapter=SOURCE, protocol="internal",
+            trust_level=TrustLevel.INTERNAL, correlation_id=run_id,
+            entity=Entity(id="automation.core_reasoning", domain="automation", name="Jabfy Core reasoning"),
+            value=Value(raw=explication, normalized=explication, datatype="str"),
+            raw={"kind": "reasoning", "run_id": run_id, "explanation": explication, "commands": 0},
+        ))
+        return {"messages": [AIMessage(content=explication)], "appels_llm": state.get("appels_llm", 0) + 1,
+                "etapes": [{"type": "reflexion", "texte": explication}]}
+
+    async def agir(state: MessagesState) -> dict:
+        appels = state.get("appels_llm", 0)
+        if appels >= budget_appels:
+            return {"statut": ARRET_BUDGET}
+        reponse = await modele_outils.ainvoke([SystemMessage(content=prompt)] + state["messages"])
+        deja_vus = {_signature(appel) for message in _depuis_dernier_humain(state["messages"])
+                    if isinstance(message, AIMessage) for appel in message.tool_calls}
+        if any(_signature(appel) in deja_vus for appel in reponse.tool_calls):
+            return {"statut": ARRET_REPETITION, "appels_llm": appels + 1}
+        sortie: dict = {"appels_llm": appels + 1}
+        commandes = [appel for appel in reponse.tool_calls if appel["name"] == "commander"]
+        if commandes:
+            appel = commandes[0]
+            reponse = AIMessage(content=reponse.content, tool_calls=[appel], id=reponse.id)
+            lot, verdicts = _lot_valide(appel["args"])
+            sortie.update(lot=lot, verdicts=verdicts, courante=None)
+        sortie["messages"] = [reponse]
+        sortie["etapes"] = [{"type": "appel_outil", "outil": appel["name"], "args": appel["args"]}
+                            for appel in reponse.tool_calls]
+        return sortie
+
+    def repondre(state: MessagesState) -> dict:
+        verdicts = [etape["verdict"] for etape in _depuis_dernier_debut(state.get("etapes", []))
+                    if etape["type"] == "verdict"]
+        sortie: dict = {}
+        if state.get("statut") in (ARRET_BUDGET, ARRET_REPETITION):
+            raison = ("Je m'arrête : budget d'appels au modèle atteint." if state["statut"] == ARRET_BUDGET
+                      else "Je m'arrête : j'allais répéter un appel déjà fait.")
+            sortie["messages"] = [AIMessage(content=raison)]
+            sortie["statut"] = "stopped"
+        elif REFUSEE in verdicts:
+            sortie["statut"] = "partial"
+        elif EXECUTEE in verdicts:
+            sortie["statut"] = "completed" if not {INVALIDE, ECHEC} & set(verdicts) else "partial"
+        elif verdicts:
+            sortie["statut"] = "failed"
+        else:
+            sortie["statut"] = "no_action"
+        return sortie
+
+    return {"contexte": contexte_noeud, "reflechir": reflechir, "agir": agir, "repondre": repondre}
+
+
+def _depuis_dernier_debut(etapes: list[dict]) -> list[dict]:
+    for index in range(len(etapes) - 1, -1, -1):
+        if etapes[index]["type"] == "debut":
+            return etapes[index + 1:]
+    return etapes
+

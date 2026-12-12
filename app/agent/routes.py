@@ -1,19 +1,15 @@
 """Routing functions used by the conditional edges."""
-# Sample from the LangGraph quickstart: https://docs.langchain.com/oss/python/langgraph/quickstart#5-define-end-logic
 from typing import Literal
-from langgraph.graph import END
 
 from app.agent.etat import MessagesState
 
-def should_continue(state: MessagesState) -> Literal["tool_node", END]:
-    """Decide if we should continue the loop or stop based upon whether the LLM made a tool call"""
 
-    messages = state["messages"]
-    last_message = messages[-1]
-
-    # If the LLM makes a tool call, then perform an action
-    if last_message.tool_calls:
-        return "tool_node"
-
-    # Otherwise, we stop (reply to the user)
-    return END
+def apres_agir(state: MessagesState) -> Literal["maison", "guard", "repondre"]:
+    if state.get("statut"):
+        return "repondre"
+    appels = state["messages"][-1].tool_calls
+    if not appels:
+        return "repondre"
+    if any(appel["name"] == "commander" for appel in appels):
+        return "guard"
+    return "maison"

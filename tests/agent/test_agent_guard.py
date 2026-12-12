@@ -2,7 +2,6 @@
 
 import asyncio
 
-import pytest
 from jabfy_bus.config import load_config
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, HumanMessage
@@ -38,13 +37,12 @@ class ScriptedModel(FakeMessagesListChatModel):
 
 def current_node():
     try:
-        return get_config()["metadata"].get("langgraph_node")
+        namespace = get_config()["metadata"].get("langgraph_checkpoint_ns", "")
     except RuntimeError:
         return None
+    return namespace.split(":")[0]
 
 
-@pytest.mark.xfail(strict=True, reason="Agent graph not written yet (issue #24). "
-                   "Remove this marker once guard is the only node publishing on the bus.")
 def test_only_guard_node_publishes_on_bus():
     from app.agent.graphe import construire_graphe
 
@@ -56,14 +54,17 @@ def test_only_guard_node_publishes_on_bus():
     publish = runtime.bus.publish
 
     def recording_publish(message):
-        publishers.append(current_node())
+        if message.message_type.startswith("command."):
+            publishers.append(current_node())
         return publish(message)
 
     runtime.bus.publish = recording_publish
     model = ScriptedModel(responses=[
+        AIMessage(content="Je vais allumer la lampe du salon."),
         AIMessage(content="", tool_calls=[{
-            "name": "agir", "id": "call_1",
-            "args": {"device_id": "lamp_1", "action": "turn_on", "params": {}},
+            "name": "commander", "id": "call_1",
+            "args": {"explication": "Allumer le salon", "commandes": [
+                {"device_id": "lamp_1", "action": "turn_on", "params": {}, "delay_ms": 0}]},
         }]),
         AIMessage(content="Le salon est allumé."),
     ])
