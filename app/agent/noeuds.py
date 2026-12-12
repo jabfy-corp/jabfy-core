@@ -17,6 +17,7 @@ from app.schemas.simulation import ModelProposal
 from app.core.sanitize import sanitize_text, sanitize_tree
 
 ARRET_BUDGET, ARRET_REPETITION = "budget", "repetition"
+NOM_REFLEXION = "reflexion"
 
 
 def _depuis_dernier_humain(messages: list) -> list:
@@ -45,6 +46,13 @@ def _lot_valide(args: dict) -> tuple[list[dict], list[dict]]:
     return [c.model_dump() for c in proposition.commands], []
 
 
+def _entree_agir(prompt: str, messages: list) -> list:
+    """The reflection travels as a system note: a trailing assistant turn makes small models answer empty."""
+    plan = [m.content for m in messages if getattr(m, "name", None) == NOM_REFLEXION]
+    note = f"\n\nTon analyse de la demande : {plan[-1]}" if plan else ""
+    return [SystemMessage(content=prompt + note)] + [m for m in messages if getattr(m, "name", None) != NOM_REFLEXION]
+
+
 def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int):
     maison = contexte.model_dump(exclude={"devices": {"__all__": {"bus"}}})
     prompt = construire_prompt(sanitize_tree(maison))
@@ -67,14 +75,14 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int):
             value=Value(raw=explication, normalized=explication, datatype="str"),
             raw={"kind": "reasoning", "run_id": run_id, "explanation": explication, "commands": 0},
         ))
-        return {"messages": [AIMessage(content=explication)], "appels_llm": state.get("appels_llm", 0) + 1,
+        return {"messages": [AIMessage(content=explication, name=NOM_REFLEXION)], "appels_llm": state.get("appels_llm", 0) + 1,
                 "etapes": [{"type": "reflexion", "texte": explication}]}
 
     async def agir(state: MessagesState) -> dict:
         appels = state.get("appels_llm", 0)
         if appels >= budget_appels:
             return {"statut": ARRET_BUDGET}
-        reponse = await modele_outils.ainvoke([SystemMessage(content=prompt)] + state["messages"])
+        reponse = await modele_outils.ainvoke(_entree_agir(prompt, state["messages"]))
         deja_vus = {_signature(appel) for message in _depuis_dernier_humain(state["messages"])
                     if isinstance(message, AIMessage) for appel in message.tool_calls}
         if any(_signature(appel) in deja_vus for appel in reponse.tool_calls):
