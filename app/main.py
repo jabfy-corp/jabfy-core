@@ -12,6 +12,7 @@ from app.api.routes_bus import router as bus_router
 from app.api.routes_health import router as health_router
 from app.api.routes_models import router as models_router
 from app.api.routes_simulation import router as simulation_router
+from app.agent.outils import creer_modele
 from app.core.action_orchestrator import ActionOrchestrator
 from app.core.bus_runtime import BusRuntime
 from app.core.config import get_settings
@@ -70,6 +71,9 @@ def create_app() -> FastAPI:
         llm_timeout=settings.llm_timeout,
         headless_model=settings.headless_model,
         cooldown=settings.headless_cooldown,
+        agent_mode=settings.agent_mode,
+        agent_model=lambda name: creer_modele(
+            name, settings.llm_base_url, settings.llm_api_key or "none", settings.llm_timeout),
     )
     orchestrator.attach()
     application.state.bus_runtime = runtime

@@ -22,6 +22,7 @@ class Settings(BaseModel):
     bus_config: str = str(DEFAULT_BUS_CONFIG)
     headless_model: str = ""
     headless_cooldown: float = 30.0
+    agent_mode: str = "oneshot"
 
 
 @lru_cache
@@ -48,4 +49,5 @@ def get_settings() -> Settings:
         bus_config=os.getenv("JABFY_BUS_CONFIG") or str(DEFAULT_BUS_CONFIG),
         headless_model=os.getenv("JABFY_HEADLESS_MODEL", "").strip(),
         headless_cooldown=float(os.getenv("JABFY_HEADLESS_COOLDOWN_SECONDS", "30")),
+        agent_mode=os.getenv("JABFY_AGENT_MODE", "oneshot").strip() or "oneshot",
     )

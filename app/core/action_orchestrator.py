@@ -14,12 +14,17 @@ from uuid import uuid4
 
 from jabfy_bus.core.message import BusMessage, Entity, Value, new_message
 from jabfy_bus.core.types import MessageType, TrustLevel
+from langchain_core.messages import HumanMessage
+from langgraph.checkpoint.memory import InMemorySaver
+from openai import OpenAIError
+
+from app.agent.graphe import config_run, construire_graphe
 
 from app.core.bus_runtime import BusRuntime
 from app.core.errors import LLMClientError
 from app.core.llm_client import LLMClient
 from app.core.run_journal import RunJournal
-from app.core.sanitize import sanitize_tree
+from app.core.sanitize import MAX_MESSAGE_LENGTH, sanitize_text, sanitize_tree
 from app.schemas.simulation import ProposalRequest, SimulationContext
 from app.simulation.client import SimulationUnavailable
 from app.simulation.planner import InvalidSimulationProposal, propose
@@ -50,7 +55,12 @@ class ActionOrchestrator:
         cooldown: float = 30.0,
         queue_size: int = 16,
         clock: Callable[[], float] = time.monotonic,
+        agent_mode: str = "oneshot",
+        agent_model: Callable[[str], object] | None = None,
     ) -> None:
+        self._agent_mode = agent_mode
+        self._agent_model = agent_model
+        self._checkpointer = InMemorySaver()
         self._runtime = runtime
         self._journal = journal
         self._fetch_context = fetch_context
@@ -135,6 +145,9 @@ class ActionOrchestrator:
 
     async def _run(self, job: Job) -> None:
         self._journal.update(job.run_id, status="planning")
+        if self._agent_mode == "graphe":
+            await self._run_graph(job)
+            return
         try:
             context = await asyncio.to_thread(self._fetch_context)
             self._runtime.register_inventory(context)
@@ -187,6 +200,30 @@ class ActionOrchestrator:
                                      error=step["reason"] or "The bus did not confirm execution.")
                 return
         self._journal.update(job.run_id, status="completed")
+
+    async def _run_graph(self, job: Job) -> None:
+        try:
+            context = await asyncio.to_thread(self._fetch_context)
+        except SimulationUnavailable as exc:
+            self._journal.update(job.run_id, status="failed", error=str(exc))
+            return
+        self._runtime.register_inventory(context)
+        graph = construire_graphe(self._agent_model(job.model), self.bus, context, self._checkpointer,
+                                  journal=self._journal)
+        self._journal.update(job.run_id, status="running")
+        try:
+            state = await graph.ainvoke(
+                {"messages": [HumanMessage(sanitize_text(job.message, MAX_MESSAGE_LENGTH, multiline=True))]},
+                config_run(job.run_id),
+            )
+        except OpenAIError:
+            self._journal.update(job.run_id, status="failed", error="The model backend is unavailable.")
+            return
+        status = state["statut"]
+        if status == "stopped":
+            self._journal.update(job.run_id, status="failed", error=state["messages"][-1].content)
+        else:
+            self._journal.update(job.run_id, status=status)
 
     def _publish_reasoning(self, job: Job, explanation: str, count: int) -> None:
         self.bus.publish(new_message(

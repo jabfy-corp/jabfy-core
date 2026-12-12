@@ -14,8 +14,9 @@ MODELE_DEFAUT = "qwen2.5:1.5b"
 OLLAMA_URL = "http://127.0.0.1:11434/v1"
 
 
-def creer_modele(modele: str = MODELE_DEFAUT, base_url: str = OLLAMA_URL, api_key: str = "ollama"):
-    return ChatOpenAI(model=modele, base_url=base_url, api_key=api_key, temperature=0)
+def creer_modele(modele: str = MODELE_DEFAUT, base_url: str = OLLAMA_URL, api_key: str = "ollama",
+                 timeout: float | None = None):
+    return ChatOpenAI(model=modele, base_url=base_url, api_key=api_key, temperature=0, timeout=timeout)
 
 
 class Commande(BaseModel):

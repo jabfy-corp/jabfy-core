@@ -12,7 +12,7 @@ from typing import Any
 from jabfy_bus.core.bus import UniversalJsonBus
 from jabfy_bus.core.message import BusMessage
 
-TERMINAL = {"completed", "failed", "rejected", "no_action"}
+TERMINAL = {"completed", "failed", "rejected", "no_action", "partial"}
 # The bus dispatches depth-first: approved/executed can reach us before requested.
 STEP_RANK = {"pending": 0, "requested": 1, "approved": 2, "rejected": 3, "executed": 3, "failed": 3}
 
