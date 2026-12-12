@@ -63,3 +63,13 @@ flowchart TD
   on `POST /prompt`, `answer` on `GET /prompts/{id}`.
 - `app/core/run_journal.py:34-63`: `answer` field and graph steps.
 - `app/simulation/planner.py:78-111`: existing system prompt, a starting point for `prompt.py`.
+
+## Implementation status
+
+The graph is implemented. Differences from the skeleton above: the tools are `lister_pieces_et_appareils`,
+`lire_etat_appareil`, `lire_capteurs_piece`, `lire_capacites_appareil` (reads) and `commander` (one ordered batch with
+`delay_ms`); nodes are `contexte`, `reflechir`, `agir`, `maison`, `guard` (compiled subgraph), `repondre`; there is no
+`confirmation` node yet (`interrupt` is not wired).
+
+Enable it with `JABFY_AGENT_MODE=graphe` (default `oneshot`). Runnable demo against a local Ollama:
+`docs/notebooks/agent-react.ipynb` (`uv pip install -e ".[notebook]"`).
