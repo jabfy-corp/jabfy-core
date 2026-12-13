@@ -23,7 +23,9 @@ PROMPT_FINAL = (
 PROMPT_PLAN = (
     "Analyse la demande de l'habitant et rends un plan : intention (commander, lire, preciser, hors_maison), "
     "demande_comprise, cibles avec le device_id exact de l'inventaire, l'action et la valeur demandée avec son unité "
-    "(luminosité en %, température en °C). Ne calcule aucune valeur. preciser seulement si la demande est ambiguë, "
+    "(luminosité en %, température en °C). Ne calcule aucune valeur. Une question sur un état (quelle température, "
+    "est-ce fermé, est-ce allumé) est une lecture : intention lire, action lire_etat, jamais une commande. "
+    "Dans une demande qui mêle un ordre et une question, la question est une cible lire_etat. preciser seulement si la demande est ambiguë, "
     "avec une question courte."
 )
 

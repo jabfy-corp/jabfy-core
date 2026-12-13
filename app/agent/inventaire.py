@@ -42,6 +42,9 @@ ACTIONS = {
     "lock": "verrouiller {objet}",
     "unlock": "déverrouiller {objet}",
 }
+LECTURES = {"state": "l'état", "temperature": "la température", "local_temperature": "la température",
+            "occupied_heating_setpoint": "la consigne", "humidity": "l'humidité", "battery": "la batterie",
+            "brightness": "la luminosité", "illuminance": "la luminosité ambiante"}
 UNITES = {PARAM_POURCENTAGE: "%", "temperature": "°C"}
 TYPES_JSON = {"integer": "entier", "number": "nombre", "string": "texte", "boolean": "vrai/faux"}
 
@@ -86,6 +89,16 @@ def decrire_action(action: dict, type_appareil: str) -> str:
         signature = " {" + corps + "}"
     fleche = f"{phrase} → " if phrase else ""
     return f"{fleche}{action['action']}{signature}"
+
+
+def decrire_lecture(device: dict) -> str:
+    """What the agent can read on this device without commanding it: « lire la température du thermostat »."""
+    grandeurs = list(dict.fromkeys(LECTURES[cle] for cle in device.get("state") or {} if cle in LECTURES))
+    if not grandeurs:
+        return ""
+    objet = TYPES[device["type"]].objet if device["type"] in TYPES else "l'appareil"
+    liste = grandeurs[0] if len(grandeurs) == 1 else ", ".join(grandeurs[:-1]) + f" et {grandeurs[-1]}"
+    return f"lire {liste} de {objet}".replace(" de le ", " du ")
 
 
 def nom_court(texte: str) -> str:
@@ -145,7 +158,9 @@ def resume_maison(maison: dict) -> str:
     noms = noms_appareils(maison)
     lignes = []
     for device in maison["devices"]:
-        actions = " ; ".join(decrire_action(a, device["type"]) for a in device["actions"]) \
+        commandes = [decrire_action(a, device["type"]) for a in device["actions"]]
+        lecture = decrire_lecture(device)
+        actions = " ; ".join([*commandes, *([lecture] if lecture else [])]) \
             or "aucune commande, capteur en lecture seule"
         lignes.append(f"- {device['id']} — {noms[device['id']]} ({pieces[device['room_id']]}) : {actions}")
     return "\n".join(lignes)

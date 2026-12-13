@@ -125,11 +125,11 @@ def test_inventaire_decrit_chaque_action_en_francais_avec_bornes():
     chambre = next(ligne for ligne in lignes if ligne.startswith("- lamp_chambre"))
     assert chambre == ('- lamp_chambre — Lampe de la chambre (Chambre) : allumer la lampe → turn_on ; '
                        'éteindre la lampe → turn_off ; choisir le niveau de luminosité de la lampe, '
-                       'de 0 à 100 % → set_brightness {"brightness_pct": entier}')
+                       'de 0 à 100 % → set_brightness {"brightness_pct": entier} ; lire l\'état et la luminosité de la lampe')
     thermostat = next(ligne for ligne in lignes if ligne.startswith("- thermostat_salon"))
     assert "de 5 à 35 °C → set_temperature" in thermostat
     capteur = next(ligne for ligne in lignes if ligne.startswith("- capteur_luminosite_salon"))
-    assert "capteur en lecture seule" in capteur
+    assert "lire la luminosité ambiante" in capteur and "→" not in capteur
 
 
 def test_inventaire_borne_les_noms_et_coupe_les_consignes_cachees():

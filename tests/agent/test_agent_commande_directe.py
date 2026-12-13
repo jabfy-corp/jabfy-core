@@ -69,11 +69,11 @@ def test_une_cible_hors_bornes_bloque_tout_le_lot(monkeypatch):
     assert run.requests == [] and state["reponse"]["statut"] == "question"
 
 
-def test_intention_lire_garde_le_chemin_du_modele(monkeypatch):
+def test_intention_lire_est_repondue_par_le_code_sans_commande(monkeypatch):
     run, state = lancer(monkeypatch, plan("lire", [cible("lamp_chambre", "lire_etat")]), maison=maison_banc,
-                        demande="La lampe de la chambre est allumée ?",
-                        reponses=[appel("lire_etat_appareil", {"device_id": "lamp_chambre"}), AIMessage(content="Éteinte.")])
-    assert state["appels_llm"] == 3 and run.requests == []
+                        demande="La lampe de la chambre est allumée ?", reponses=[PIEGE])
+    assert state["appels_llm"] == 1 and run.requests == []
+    assert "éteinte" in state["reponse"]["message"]
 
 
 def test_plan_inactif_le_modele_ecrit_toujours_la_commande():
