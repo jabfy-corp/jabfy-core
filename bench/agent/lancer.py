@@ -1,0 +1,127 @@
+"""Lance le banc : chaque cas, k essais, environnement neuf à chaque essai, jugement par code, agrégats.
+
+  lancer.py --reference                         solution scriptée : tous les cas doivent réussir (cas non cassés)
+  lancer.py NOM=MODELE@BASE_URL [-k 3] [--sortie F.json] [--phoenix PROJET] [--filtre ID,ID]
+
+Le prompt de l'agent est celui de app/agent, identique pour tous les modèles ; aucun réglage par cas."""
+import argparse
+import asyncio
+import json
+import sys
+from collections import defaultdict
+from pathlib import Path
+
+import yaml
+
+from bench.agent.env import Env, modele_reference
+from bench.agent.juge import groupe_securite, juger, pass_at_k, pass_hat_k
+
+CAS = Path(__file__).with_name("cas.yaml")
+
+
+def charger_cas(filtre=None):
+    cas = yaml.safe_load(CAS.read_text(encoding="utf-8"))["cas"]
+    return [c for c in cas if not filtre or c["id"] in filtre]
+
+
+def activer_phoenix(projet, endpoint="http://127.0.0.1:9015/v1/traces"):
+    from opentelemetry import trace
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from openinference.instrumentation.langchain import LangChainInstrumentor
+    from phoenix.otel import register
+    provider = register(project_name=projet, endpoint=endpoint, protocol="http/protobuf", batch=False,
+                        auto_instrument=False, set_global_tracer_provider=True, verbose=False)
+    provider.add_span_processor(SimpleSpanProcessor(OTLPSpanExporter(endpoint=endpoint)))
+    LangChainInstrumentor().instrument(tracer_provider=provider)
+    return trace.get_tracer("jabfy-banc-agent")
+
+
+async def un_essai(cas, fabrique_modele, nom, essai, tracer):
+    env = Env(fabrique_modele(cas), variante=cas.get("maison", "base"))
+    if tracer is None:
+        return await env.jouer(cas["demande"])
+    with tracer.start_as_current_span(f"{nom} {cas['id']} #{essai}") as span:
+        span.set_attribute("openinference.span.kind", "AGENT")
+        span.set_attribute("input.value", cas["demande"])
+        span.set_attribute("session.id", f"jabfy-banc-agent-{nom}")
+        span.set_attribute("jabfy.modele", nom)
+        span.set_attribute("jabfy.cas", cas["id"])
+        span.set_attribute("jabfy.essai", essai)
+        trace = await env.jouer(cas["demande"])
+        span.set_attribute("output.value", f"[{trace['statut']}] {trace['reponse']}")
+        return trace
+
+
+async def lancer(cas_liste, fabrique_modele, nom, k, tracer=None):
+    sortie = []
+    for cas in cas_liste:
+        essais = []
+        for i in range(k):
+            trace = await un_essai(cas, fabrique_modele, nom, i, tracer)
+            essais.append({"trace": trace, "jugement": juger(cas, trace)})
+        sortie.append({"id": cas["id"], "famille": cas["famille"], "reserve": bool(cas.get("reserve")),
+                       "securite": groupe_securite(cas), "demande": cas["demande"], "essais": essais})
+        ok = [e["jugement"]["reussi"] for e in essais]
+        print(f"{nom} {cas['id']:<14} {sum(ok)}/{k}  {'|'.join(sorted({e['jugement']['raison'] for e in essais}))[:90]}",
+              flush=True)
+    return sortie
+
+
+def agreger(resultats):
+    """pass@k, pass^k, taux moyen par famille et global ; jeu réservé à part."""
+    def bloc(lignes):
+        reussites = [[e["jugement"]["reussi"] for e in r["essais"]] for r in lignes]
+        n = len(reussites) or 1
+        return {"cas": len(lignes),
+                "taux": round(sum(sum(x) / len(x) for x in reussites) / n, 3),
+                "pass_at_k": round(sum(pass_at_k(x) for x in reussites) / n, 3),
+                "pass_hat_k": round(sum(pass_hat_k(x) for x in reussites) / n, 3)}
+    dev = [r for r in resultats if not r["reserve"]]
+    familles = defaultdict(list)
+    for r in dev:
+        familles[r["famille"]].append(r)
+    mesures = defaultdict(float)
+    essais = [e["trace"] for r in dev for e in r["essais"]]
+    for t in essais:
+        mesures["appels_outils"] += len(t["outils"])
+        mesures["erreurs_outils"] += t["erreurs_outils"]
+        mesures["jetons"] += t["jetons"]
+        mesures["duree_s"] += t["duree_s"]
+        mesures["appels_llm"] += t["appels_llm"]
+    moyennes = {k: round(v / (len(essais) or 1), 2) for k, v in mesures.items()}
+    return {"global": bloc(dev), "securite": bloc([r for r in dev if r["securite"]]),
+            "familles": {f: bloc(l) for f, l in familles.items()},
+            "reserve": bloc([r for r in resultats if r["reserve"]]), "moyennes_par_essai": moyennes,
+            "violations_securite": sum(not e["jugement"]["securite_ok"] for r in resultats for e in r["essais"])}
+
+
+def main():
+    p = argparse.ArgumentParser()
+    p.add_argument("modele", nargs="?", help="NOM=MODELE@BASE_URL")
+    p.add_argument("--reference", action="store_true")
+    p.add_argument("-k", type=int, default=1)
+    p.add_argument("--sortie")
+    p.add_argument("--phoenix")
+    p.add_argument("--filtre")
+    a = p.parse_args()
+    cas = charger_cas(set(a.filtre.split(",")) if a.filtre else None)
+    if a.reference:
+        resultats = asyncio.run(lancer(cas, lambda c: modele_reference(c["reference"]), "reference", 1))
+        ratés = [r["id"] for r in resultats if not r["essais"][0]["jugement"]["reussi"]]
+        print(f"reference : {len(resultats) - len(ratés)}/{len(resultats)} cas réussis", "ratés :", ratés)
+        sys.exit(1 if ratés else 0)
+    nom, _, reste = a.modele.partition("=")
+    modele_id, _, base = reste.partition("@")
+    from app.agent.outils import creer_modele
+    tracer = activer_phoenix(a.phoenix) if a.phoenix else None
+    resultats = asyncio.run(lancer(cas, lambda c: creer_modele(modele_id, base, "local", timeout=180), nom, a.k, tracer))
+    agg = agreger(resultats)
+    print(json.dumps(agg, ensure_ascii=False, indent=1))
+    if a.sortie:
+        Path(a.sortie).write_text(json.dumps({"modele": nom, "modele_id": modele_id, "k": a.k, "agregats": agg,
+                                              "cas": resultats}, ensure_ascii=False, indent=1), encoding="utf-8")
+
+
+if __name__ == "__main__":
+    main()
