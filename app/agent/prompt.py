@@ -12,6 +12,20 @@ PROMPT_REFLEXION = (
 )
 
 
+PROMPT_FINAL = (
+    "Rédige la réponse finale pour l'habitant, en français naturel, une ou deux phrases, d'après les faits. "
+    "Cite chaque valeur avec son unité exactement comme dans les faits. N'invente aucun chiffre. "
+    "Si la demande est ambiguë, mets une question courte dans question, sinon null."
+)
+
+PROMPT_PLAN = (
+    "Analyse la demande de l'habitant et rends un plan : intention (commander, lire, preciser, hors_maison), "
+    "demande_comprise, cibles avec le device_id exact de l'inventaire, l'action et la valeur demandée avec son unité "
+    "(luminosité en %, température en °C). Ne calcule aucune valeur. preciser seulement si la demande est ambiguë, "
+    "avec une question courte."
+)
+
+
 def resume_maison(maison: dict) -> str:
     rooms = {room["id"]: room["name"] for room in maison["home"]["rooms"]}
     lines = []

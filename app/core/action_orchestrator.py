@@ -223,7 +223,8 @@ class ActionOrchestrator:
         if status == "stopped":
             self._journal.update(job.run_id, status="failed", error=state["messages"][-1].content)
         else:
-            self._journal.update(job.run_id, status=status)
+            self._journal.update(job.run_id, status=status,
+                                 reponse=state.get("reponse"))
 
     def _publish_reasoning(self, job: Job, explanation: str, count: int) -> None:
         self.bus.publish(new_message(

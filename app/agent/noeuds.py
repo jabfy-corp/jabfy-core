@@ -8,11 +8,14 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.config import get_config
 from pydantic import ValidationError
 
-from app.agent.conversion import PARAM_APPAREIL, convertir_luminosite
+from app.agent.conversion import PARAM_APPAREIL, PARAM_POURCENTAGE, convertir_luminosite
 from app.agent.etat import MessagesState
 from app.agent.guard import INVALIDE, REFUSEE, EXECUTEE, ECHEC, identifiant_run
 from app.agent.outils import LotDeCommandes
-from app.agent.prompt import PROMPT_REFLEXION, construire_prompt
+from app.agent.plan import QUESTION_REFORMULER, Plan, etat_atteint, valider_plan
+from app.agent.prompt import PROMPT_FINAL, PROMPT_PLAN, PROMPT_REFLEXION, construire_prompt
+from app.agent.reponse import (ReponseAgent, SortieModele, brouillon, completer, construire_appareils,
+                               phrase_type, statut_depuis_code)
 from app.core.guard import SOURCE
 from app.schemas.simulation import ModelProposal
 from app.core.sanitize import sanitize_text, sanitize_tree
@@ -66,20 +69,55 @@ def _entree_agir(prompt: str, messages: list) -> list:
     return [SystemMessage(content=prompt + note)] + [m for m in messages if getattr(m, "name", None) != NOM_REFLEXION]
 
 
+async def _sortie_modele(modele, messages: list, brouillon_modele: str, fiches: list) -> SortieModele | None:
+    """One schema-constrained call; any non-conforming output returns None and the draft is used."""
+    faits = json.dumps([f.model_dump(include={"nom", "grandeur", "valeur", "unite", "resultat", "raison"})
+                        for f in fiches], ensure_ascii=False)
+    demande = next((m.content for m in reversed(messages) if isinstance(m, HumanMessage)), "")
+    entree = [SystemMessage(content=PROMPT_FINAL), HumanMessage(
+        content=f"Demande : {demande}\nFaits : {faits}\nTon brouillon : {brouillon_modele}")]
+    try:
+        sortie = await modele.with_structured_output(SortieModele).ainvoke(entree)
+        sortie = SortieModele.model_validate(sortie) if not isinstance(sortie, SortieModele) else sortie
+    except (ValueError, NotImplementedError, TypeError):
+        return None
+    sortie.message = sanitize_text(sortie.message, multiline=True)
+    sortie.question = sanitize_text(sortie.question) if sortie.question else None
+    return sortie if sortie.message.strip() else None
+
+
 def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int):
     maison = contexte.model_dump(exclude={"devices": {"__all__": {"bus"}}})
     prompt = construire_prompt(sanitize_tree(maison))
     echelles = _echelles_luminosite(contexte)
+    appareils = {device.id: device for device in contexte.devices}
+    pourcentages: dict[tuple[str, int], float] = {}
 
     def contexte_noeud(state: MessagesState) -> dict:
         return {"maison": maison, "appels_llm": 0, "statut": "", "lot": [], "courante": None,
-                "verdicts": [], "etapes": [{"type": "debut"}]}
+                "verdicts": [], "plan": None, "deja_fait": False, "etapes": [{"type": "debut"}]}
+
+    async def _plan_modele(messages: list) -> Plan | None:
+        try:
+            sortie = await modele.with_structured_output(Plan).ainvoke(
+                [SystemMessage(content=prompt + "\n\n" + PROMPT_PLAN)] + messages)
+            sortie = sortie if isinstance(sortie, Plan) else Plan.model_validate(sortie)
+        except (ValueError, NotImplementedError, TypeError):
+            return None
+        return valider_plan(sortie, contexte)
 
     async def reflechir(state: MessagesState) -> dict:
-        reponse = await modele.ainvoke(
-            [SystemMessage(content=prompt + "\n\n" + PROMPT_REFLEXION)] + state["messages"]
-        )
-        texte = reponse.content if isinstance(reponse.content, str) else str(reponse.content)
+        plan = await _plan_modele(state["messages"])
+        extra: dict = {}
+        if plan is not None:
+            texte = plan.demande_comprise
+            extra["plan"] = plan.model_dump()
+            extra["deja_fait"] = etat_atteint(plan, contexte, echelles) is not None
+        else:
+            reponse = await modele.ainvoke(
+                [SystemMessage(content=prompt + "\n\n" + PROMPT_REFLEXION)] + state["messages"]
+            )
+            texte = reponse.content if isinstance(reponse.content, str) else str(reponse.content)
         explication = sanitize_text(texte, multiline=True) or "Aucune explication."
         run_id = identifiant_run(get_config())
         bus.publish(new_message(
@@ -90,7 +128,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int):
             raw={"kind": "reasoning", "run_id": run_id, "explanation": explication, "commands": 0},
         ))
         return {"messages": [AIMessage(content=explication, name=NOM_REFLEXION)], "appels_llm": state.get("appels_llm", 0) + 1,
-                "etapes": [{"type": "reflexion", "texte": explication}]}
+                "etapes": [{"type": "reflexion", "texte": explication}], **extra}
 
     async def agir(state: MessagesState) -> dict:
         appels = state.get("appels_llm", 0)
@@ -107,29 +145,73 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int):
             appel = commandes[0]
             reponse = AIMessage(content=reponse.content, tool_calls=[appel], id=reponse.id)
             lot, verdicts = _lot_valide(appel["args"], echelles)
+            for brut, valide in zip(appel["args"].get("commandes", []), lot):
+                pct = (brut.get("params") or {}).get(PARAM_POURCENTAGE) if isinstance(brut, dict) else None
+                if pct is not None and PARAM_APPAREIL in valide["params"]:
+                    pourcentages[(valide["device_id"], valide["params"][PARAM_APPAREIL])] = pct
             sortie.update(lot=lot, verdicts=verdicts, courante=None)
         sortie["messages"] = [reponse]
         sortie["etapes"] = [{"type": "appel_outil", "outil": appel["name"], "args": appel["args"]}
                             for appel in reponse.tool_calls]
         return sortie
 
-    def repondre(state: MessagesState) -> dict:
+    async def repondre_plan(state: MessagesState, plan: Plan) -> dict | None:
+        """Answers decided by the plan alone: already done, to clarify, not understood, off-topic."""
+        if state.get("deja_fait"):
+            fiches = etat_atteint(plan, contexte, echelles)
+            statut, graphe, message, question = "deja_fait", "completed", phrase_type("deja_fait", fiches), None
+            message = completer(message, fiches)
+        elif plan.intention == "preciser":
+            fiches, graphe, question = [], "no_action", plan.question
+            statut, message = (("incompris", "Je n'ai pas compris.") if question == QUESTION_REFORMULER
+                               else ("question", "J'ai besoin d'une précision."))
+        elif plan.intention == "hors_maison":
+            fiches, graphe, question, statut = [], "no_action", None, "hors_maison"
+            modele_sortie = await _sortie_modele(modele, state["messages"], "", [])
+            message = modele_sortie.message if modele_sortie else phrase_type(statut, [])
+        else:
+            return None
+        reponse = ReponseAgent(statut=statut, message=message, appareils=fiches, question=question)
+        texte = f"{message} {question}" if question else message
+        return {"statut": graphe, "reponse": reponse.model_dump(), "messages": [AIMessage(content=texte)]}
+
+    async def repondre(state: MessagesState) -> dict:
+        if state.get("plan"):
+            direct = await repondre_plan(state, Plan.model_validate(state["plan"]))
+            if direct is not None:
+                return direct
         verdicts = [etape["verdict"] for etape in _depuis_dernier_debut(state.get("etapes", []))
                     if etape["type"] == "verdict"]
         sortie: dict = {}
         if state.get("statut") in (ARRET_BUDGET, ARRET_REPETITION):
             raison = ("Je m'arrête : budget d'appels au modèle atteint." if state["statut"] == ARRET_BUDGET
                       else "Je m'arrête : j'allais répéter un appel déjà fait.")
-            sortie["messages"] = [AIMessage(content=raison)]
             sortie["statut"] = "stopped"
-        elif REFUSEE in verdicts:
-            sortie["statut"] = "partial"
-        elif EXECUTEE in verdicts:
-            sortie["statut"] = "completed" if not {INVALIDE, ECHEC} & set(verdicts) else "partial"
-        elif verdicts:
-            sortie["statut"] = "failed"
+            brouillon_modele, question = raison, None
         else:
-            sortie["statut"] = "no_action"
+            if REFUSEE in verdicts:
+                sortie["statut"] = "partial"
+            elif EXECUTEE in verdicts:
+                sortie["statut"] = "completed" if not {INVALIDE, ECHEC} & set(verdicts) else "partial"
+            elif verdicts:
+                sortie["statut"] = "failed"
+            else:
+                sortie["statut"] = "no_action"
+            brouillon_modele, question = None, None
+        debut = _depuis_dernier_debut(state.get("etapes", []))
+        fiches = construire_appareils(_depuis_dernier_humain(state["messages"]),
+                                      [e for e in debut if e["type"] == "verdict"], appareils, pourcentages, echelles)
+        if brouillon_modele is None:
+            brouillon_modele = brouillon(state["messages"])
+            modele_sortie = await _sortie_modele(modele, state["messages"], brouillon_modele, fiches)
+            if modele_sortie is not None:
+                brouillon_modele, question = modele_sortie.message, modele_sortie.question
+        statut = statut_depuis_code(sortie["statut"], fiches, question)
+        message = completer(brouillon_modele.strip() or phrase_type(statut, fiches), fiches)
+        reponse = ReponseAgent(statut=statut, message=message, appareils=fiches, question=question)
+        sortie["reponse"] = reponse.model_dump()
+        texte = f"{message} {question}" if question else message
+        sortie["messages"] = [AIMessage(content=texte)]
         return sortie
 
     return {"contexte": contexte_noeud, "reflechir": reflechir, "agir": agir, "repondre": repondre}

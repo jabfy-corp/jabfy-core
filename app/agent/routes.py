@@ -13,3 +13,10 @@ def apres_agir(state: MessagesState) -> Literal["maison", "guard", "repondre"]:
     if any(appel["name"] == "commander" for appel in appels):
         return "guard"
     return "maison"
+
+
+def apres_reflechir(state: MessagesState) -> Literal["agir", "repondre"]:
+    plan = state.get("plan")
+    if state.get("deja_fait") or (plan and plan["intention"] in ("preciser", "hors_maison")):
+        return "repondre"
+    return "agir"

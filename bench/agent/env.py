@@ -20,6 +20,9 @@ class ModeleScripte(FakeMessagesListChatModel):
     def bind_tools(self, tools, **kwargs):
         return self
 
+    def with_structured_output(self, schema, **kwargs):
+        raise NotImplementedError
+
 
 def modele_reference(etapes):
     """etapes : liste de str (réponse finale) ou de {outil: args} ; commander accepte une liste de commandes."""

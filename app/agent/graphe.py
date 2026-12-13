@@ -1,6 +1,6 @@
 """Graph assembly: construire_graphe(modele, bus, contexte, checkpointer) compiles the agent.
 
-contexte -> reflechir -> agir -> (maison | guard | repondre); maison and guard return to agir.
+contexte -> reflechir -> (agir | repondre); agir -> (maison | guard | repondre); maison and guard return to agir.
 """
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
@@ -9,7 +9,7 @@ from app.agent.etat import MessagesState
 from app.agent.guard import construire_sous_graphe_guard
 from app.agent.noeuds import creer_noeuds
 from app.agent.outils import creer_outils
-from app.agent.routes import apres_agir
+from app.agent.routes import apres_agir, apres_reflechir
 
 BUDGET_APPELS = 8
 RECURSION_LIMIT = 40
@@ -33,7 +33,7 @@ def construire_graphe(modele, bus, contexte, checkpointer=None, *, journal=None,
     constructeur.add_node("repondre", noeuds["repondre"])
     constructeur.add_edge(START, "contexte")
     constructeur.add_edge("contexte", "reflechir")
-    constructeur.add_edge("reflechir", "agir")
+    constructeur.add_conditional_edges("reflechir", apres_reflechir, ["agir", "repondre"])
     constructeur.add_conditional_edges("agir", apres_agir, ["maison", "guard", "repondre"])
     constructeur.add_edge("maison", "agir")
     constructeur.add_edge("guard", "agir")

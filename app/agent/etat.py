@@ -16,3 +16,6 @@ class MessagesState(TypedDict, total=False):
     etapes: Annotated[list[dict[str, Any]], operator.add]
     appels_llm: int
     statut: str
+    reponse: dict[str, Any]
+    plan: dict[str, Any] | None
+    deja_fait: bool

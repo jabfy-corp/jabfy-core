@@ -34,6 +34,9 @@ class ScriptedModel(FakeMessagesListChatModel):
     def bind_tools(self, tools, **kwargs):
         return self
 
+    def with_structured_output(self, schema, **kwargs):
+        raise NotImplementedError
+
 
 def current_node():
     try:

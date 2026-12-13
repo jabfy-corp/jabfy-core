@@ -44,6 +44,9 @@ class ScriptedModel(FakeMessagesListChatModel):
     def bind_tools(self, tools, **kwargs):
         return self
 
+    def with_structured_output(self, schema, **kwargs):
+        raise NotImplementedError
+
 
 def appel(name, args, call_id="c1"):
     return AIMessage(content="", tool_calls=[{"name": name, "id": call_id, "args": args}])
