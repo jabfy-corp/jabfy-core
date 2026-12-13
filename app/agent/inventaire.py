@@ -1,5 +1,6 @@
 """Inventaire en français : catalogue par type et par action, bornes tirées des schémas d'action.
 Les noms et les pièces sont des données non fiables : ils sont nettoyés et bornés avant tout usage."""
+import unicodedata
 from typing import NamedTuple
 
 from app.agent.conversion import PARAM_APPAREIL, PARAM_POURCENTAGE
@@ -17,14 +18,19 @@ class TypeAppareil(NamedTuple):
 TYPES = {
     "on_off_light": TypeAppareil("Lampe", "la lampe", ("lampe", "lumiere", "eclairage", "ampoule", "luminaire")),
     "dimmable_light": TypeAppareil("Lampe", "la lampe", ("lampe", "lumiere", "eclairage", "ampoule", "luminaire")),
+    "dimmer_light": TypeAppareil("Lampe", "la lampe", ("lampe", "lumiere", "eclairage", "ampoule", "luminaire")),
     "thermostat": TypeAppareil("Thermostat", "le thermostat", ("thermostat", "chauffage", "radiateur")),
     "cover": TypeAppareil("Store", "le store", ("store", "volet", "rideau")),
     "light_sensor": TypeAppareil("Capteur de luminosité", "le capteur de luminosité", ("capteur",)),
     "motion_sensor": TypeAppareil("Capteur de mouvement", "le capteur de mouvement", ("capteur", "mouvement", "presence")),
     "door_lock": TypeAppareil("Serrure", "la serrure", ("serrure", "verrou", "porte")),
     "plug": TypeAppareil("Prise", "la prise", ("prise",)),
+    "alarm_siren": TypeAppareil("Sirène", "la sirène", ("sirene", "alarme")),
+    "temperature_sensor": TypeAppareil("Capteur de température", "le capteur de température", ("capteur",)),
 }
-MOTS_FAIBLES = {"luminosite": ("dimmable_light", "light_sensor"), "temperature": ("thermostat",)}
+MOTS_FAIBLES = {"luminosite": ("dimmable_light", "dimmer_light", "light_sensor"),
+                "temperature": ("thermostat", "temperature_sensor")}
+MOTS_GENERIQUES = ("appareil", "equipement")
 
 ACTIONS = {
     "turn_on": "allumer {objet}",
@@ -90,13 +96,36 @@ def nom_court(texte: str) -> str:
     return texte.strip()[:NOM_MAX].strip()
 
 
+def _mot_sans_accent(texte: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", texte.lower()) if not unicodedata.combining(c))
+
+
+def types_du_mot(mot: str) -> set[str]:
+    """Types whose words start like this word: « lamp » -> the lamp types, « prise » -> plug."""
+    return {t for t, fiche in TYPES.items() if any(m.startswith(mot) or mot.startswith(m) for m in fiche.mots)} if len(mot) > 2 else set()
+
+
+def nom_depuis_identifiant(device: dict) -> str:
+    """Human name for a device whose name is its id: « lamp_1 » -> « Lampe 1 », « prise_cafe » -> « Prise cafe »."""
+    mots = [m for m in device["id"].split("_") if m]
+    if not mots:
+        return TYPES[device["type"]].nom if device["type"] in TYPES else device["type"]
+    candidats = types_du_mot(_mot_sans_accent(mots[0]))
+    if not candidats:
+        return " ".join(mots).capitalize()
+    type_nom = device["type"] if device["type"] in candidats else sorted(candidats)[0]
+    nom = TYPES[type_nom].nom
+    deja = set(_mot_sans_accent(nom).split())
+    return " ".join([nom] + [m for m in mots[1:] if _mot_sans_accent(m) not in deja])
+
+
 def noms_appareils(maison: dict) -> dict[str, str]:
-    """device id -> French name. Without a human name the type's name is used; duplicates get their id."""
+    """device id -> French name. Without a human name (or when the name is the id) it is derived from the id; duplicates get their id."""
     noms = {}
     for device in maison["devices"]:
         nom = nom_court(device.get("name") or "")
         if not nom or nom == device["id"]:
-            nom = TYPES[device["type"]].nom if device["type"] in TYPES else device["type"]
+            nom = nom_depuis_identifiant(device)
         noms[device["id"]] = nom
     comptes: dict[tuple[str, str], int] = {}
     for device in maison["devices"]:
