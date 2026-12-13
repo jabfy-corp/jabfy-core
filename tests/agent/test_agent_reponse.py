@@ -11,7 +11,8 @@ import test_agent_react  # noqa: E402
 from test_agent_conversion import maison_dimmer  # noqa: E402
 from test_agent_react import POWER, Run, SimulationContext, appel, commander, device  # noqa: E402
 
-from app.agent.reponse import ReponseAgent, SortieModele, unite_de  # noqa: E402
+from app.agent.reponse import (Appareil, ReponseAgent, SortieModele, completer,  # noqa: E402
+                               construire_appareils, unite_de)
 
 
 class ModeleStructure(test_agent_react.ScriptedModel):
@@ -137,3 +138,68 @@ def test_commande_refusee_est_rapportee(monkeypatch):
     reponse = ReponseAgent.model_validate(state["reponse"])
     assert reponse.appareils[0].resultat == "refusee"
     assert reponse.statut == "refuse" and reponse.message == "La porte reste fermée."
+
+
+@pytest.mark.parametrize("brut", [None, "abc", [1], True, {"a": 1}])
+def test_luminosite_non_numerique_ne_leve_aucune_exception(brut):
+    verdict = {"type": "verdict", "device_id": "lamp_chambre", "action": "set_brightness",
+               "params": {"brightness": brut}, "delay_ms": 0, "verdict": "invalide", "raison": "valeur"}
+    contexte = maison_dimmer()
+    [entree] = construire_appareils([], [verdict], {d.id: d for d in contexte.devices}, {}, {"lamp_chambre": 254})
+    assert entree.valeur is None and entree.unite is None and entree.resultat == "invalide"
+
+
+def _entree(resultat, valeur=50, unite="%"):
+    return Appareil(device_id="d", nom="lampe", action="set_brightness", grandeur="luminosité",
+                    valeur=valeur, unite=unite, resultat=resultat, raison="Refusé par la sécurité.")
+
+
+@pytest.mark.parametrize("resultat", ["refusee", "invalide", "echec"])
+def test_commande_non_appliquee_n_ajoute_aucune_valeur(resultat):
+    assert completer("Je n'ai pas pu. Refusé par la sécurité.", [_entree(resultat)]) \
+        == "Je n'ai pas pu. Refusé par la sécurité."
+
+
+def test_commande_executee_ajoute_sa_valeur_si_absente():
+    assert completer("Fait.", [_entree("executee")]) == "Fait. lampe : luminosité 50 %."
+
+
+def test_refus_garde_sa_raison_et_n_affiche_pas_de_valeur(monkeypatch):
+    sortie = SortieModele(message="Refusé.", question=None)
+    maison = maison_dimmer
+    run, state = lancer(monkeypatch, maison, [commander(("lamp_chambre", "explode")), AIMessage(content="x")],
+                        sortie=sortie)
+    reponse = ReponseAgent.model_validate(state["reponse"])
+    assert reponse.statut == "refuse" and reponse.appareils[0].resultat == "invalide"
+    assert "%" not in reponse.message
+
+
+def test_chiffre_faux_du_modele_remplace_tout_le_message(monkeypatch):
+    sortie = SortieModele(message="La lampe est réglée à 80 %, très lumineux.", question=None)
+    run, state = lancer(monkeypatch, maison_dimmer, [luminosite(50), AIMessage(content="brouillon")], sortie=sortie)
+    message = state["reponse"]["message"]
+    assert "80" not in message and "très lumineux" not in message
+    assert message == "C'est fait. lamp_chambre : luminosité 50 %."
+
+
+def test_virgule_francaise_et_degres_ecrits_en_lettres_sont_reconnus():
+    fiche = Appareil(device_id="t", nom="thermo", action="lire_etat", grandeur="température", valeur=21.5,
+                     unite="°C", resultat="lu")
+    assert completer("Il fait 21,5 °C.", [fiche]) == "Il fait 21,5 °C."
+    assert completer("Il fait 21,5 degrés.", [fiche]) == "Il fait 21,5 degrés."
+    assert completer("Il fait 25 °C.", [fiche], "Repli.") == "Repli. thermo : température 21.5 °C."
+
+
+def test_lecture_ne_garde_que_la_grandeur_demandee(monkeypatch):
+    monkeypatch.setattr(test_agent_react, "home", maison_thermostat)
+    run = Run([appel("lire_etat_appareil", {"device_id": "thermo"}), AIMessage(content="Il fait bon.")])
+    reponse = ReponseAgent.model_validate(run.ask("Quelle est la température du salon ?")["reponse"])
+    assert {a.grandeur for a in reponse.appareils} == {"température"}
+    assert "45" not in reponse.message
+
+
+def test_lecture_sans_grandeur_nommee_garde_celles_de_l_appareil(monkeypatch):
+    monkeypatch.setattr(test_agent_react, "home", maison_thermostat)
+    run = Run([appel("lire_etat_appareil", {"device_id": "thermo"}), AIMessage(content="Voilà.")])
+    reponse = ReponseAgent.model_validate(run.ask("Comment va le thermostat ?")["reponse"])
+    assert {"température", "humidité"} <= {a.grandeur for a in reponse.appareils}

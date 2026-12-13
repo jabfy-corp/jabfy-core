@@ -2,6 +2,7 @@
 statut, devices, values and units come from the guard verdicts and the inventory snapshot."""
 import json
 import re
+import unicodedata
 from typing import Any, Literal
 
 from langchain_core.messages import AIMessage, ToolMessage
@@ -81,7 +82,30 @@ def _entree_etat(appareil, cle: str, brut: Any, echelles: dict[str, int]) -> App
                     resultat=LU)
 
 
-def _lectures(messages: list, appareils: dict, echelles: dict[str, int]) -> list[Appareil]:
+MOTS_GRANDEURS = {"temperature": "temperature", "local_temperature": "temperature",
+                  "occupied_heating_setpoint": "consigne", "humidity": "humidite", "battery": "batterie",
+                  "brightness": "luminosite"}
+MOTS_ETAT = ("etat", "allum", "etein", "ouv", "ferm", "verrouill", "lock")
+
+
+def _sans_accents(texte: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFD", texte.lower()) if unicodedata.category(c) != "Mn")
+
+
+def _retenues(demande: str) -> set[str] | None:
+    """Keys the request is about, or None when it names no quantity (then every reading of the device stays)."""
+    texte = _sans_accents(demande)
+    mots = {mot for mot in MOTS_GRANDEURS.values() if mot in texte}
+    if not mots:
+        return None
+    cles = {cle for cle, mot in MOTS_GRANDEURS.items() if mot in mots}
+    if any(mot in texte for mot in MOTS_ETAT):
+        cles.add("state")
+    return cles
+
+
+def _lectures(messages: list, appareils: dict, echelles: dict[str, int], demande: str = "") -> list[Appareil]:
+    retenues = _retenues(demande)
     sorties = []
     for message in messages:
         if not isinstance(message, ToolMessage):
@@ -95,6 +119,8 @@ def _lectures(messages: list, appareils: dict, echelles: dict[str, int]) -> list
                     or fiche.get("id") not in appareils:
                 continue
             for cle, brut in fiche["etat"].items():
+                if retenues is not None and cle not in retenues:
+                    continue
                 entree = _entree_etat(appareils[fiche["id"]], cle, brut, echelles)
                 if entree is not None:
                     sorties.append(entree)
@@ -108,10 +134,11 @@ def _commande(verdict: dict, appareils: dict, pourcentages: dict, echelles: dict
                 action=verdict["action"], resultat=verdict["verdict"], raison=verdict["raison"])
     if PARAM_APPAREIL in params:
         brut = params[PARAM_APPAREIL]
-        pct = pourcentages.get((verdict["device_id"], brut))
-        if pct is None and echelles.get(verdict["device_id"]):
+        pct = pourcentages.get((verdict["device_id"], brut)) if _nombre(brut) else None
+        if pct is None and _nombre(brut) and echelles.get(verdict["device_id"]):
             pct = round(brut * 100 / echelles[verdict["device_id"]])
-        return Appareil(**base, grandeur="luminosité", valeur=pct, unite="%", valeur_appareil=brut,
+        return Appareil(**base, grandeur="luminosité", valeur=pct, unite="%" if pct is not None else None,
+                        valeur_appareil=brut if _nombre(brut) else None,
                         echelle_appareil=f"0-{echelles[verdict['device_id']]}"
                         if verdict["device_id"] in echelles else None)
     for cle, brut in params.items():
@@ -121,25 +148,43 @@ def _commande(verdict: dict, appareils: dict, pourcentages: dict, echelles: dict
 
 
 def construire_appareils(messages: list, etapes: list[dict], appareils: dict, pourcentages: dict,
-                         echelles: dict[str, int]) -> list[Appareil]:
+                         echelles: dict[str, int], demande: str = "") -> list[Appareil]:
     commandes = [_commande(e, appareils, pourcentages, echelles) for e in etapes if e["type"] == "verdict"]
-    return [*commandes, *_lectures(messages, appareils, echelles)]
+    return [*commandes, *_lectures(messages, appareils, echelles, demande)]
 
 
-def _contient(texte: str, entree: Appareil) -> bool:
-    if entree.valeur is None or entree.unite is None:
-        return True
-    return re.search(rf"(?<![\d.]){re.escape(_formater(entree.valeur))}\s*{re.escape(entree.unite)}", texte) is not None
+MESURE = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(°\s*C|°|%|degrés?)", re.IGNORECASE)
+APPLIQUEES = ("executee", "lu")
+
+
+def _unite_normale(unite: str) -> str:
+    return "%" if unite == "%" else "°C"
+
+
+def _mesures(texte: str) -> set[tuple[float, str]]:
+    return {(float(nombre.replace(",", ".")), _unite_normale(unite)) for nombre, unite in MESURE.findall(texte)}
+
+
+def _chiffree(entree: Appareil) -> bool:
+    return _nombre(entree.valeur) and entree.unite is not None
 
 
 def _phrase(entree: Appareil) -> str:
-    return f"{entree.nom} : {entree.grandeur} {_formater(entree.valeur)} {entree.unite}."
+    valeur = f"{_formater(entree.valeur)} {entree.unite}" if entree.unite else _formater(entree.valeur)
+    return f"{entree.nom} : {entree.grandeur} {valeur}."
 
 
-def completer(message: str, appareils: list[Appareil]) -> str:
-    """Append the code's own sentence for every value+unit the model's message leaves out."""
-    manquants = [_phrase(a) for a in appareils if not _contient(message, a)]
-    return " ".join([message.strip(), *manquants]).strip()
+def completer(message: str, appareils: list[Appareil], repli: str = "") -> str:
+    """The message keeps only figures that are facts: otherwise the code's own sentence replaces it.
+    The code then adds the value of every applied command or reading the message leaves out;
+    a refused or invalid command never gets a value sentence."""
+    connues = {(float(a.valeur), _unite_normale(a.unite)) for a in appareils if _chiffree(a)}
+    remplace = bool(_mesures(message) - connues)
+    texte = repli if remplace else message
+    presentes = _mesures(texte)
+    ajouts = [_phrase(a) for a in appareils if a.resultat in APPLIQUEES and a.valeur is not None
+              and (remplace or (_chiffree(a) and (float(a.valeur), _unite_normale(a.unite)) not in presentes))]
+    return " ".join([texte.strip(), *ajouts]).strip()
 
 
 def statut_depuis_code(statut_graphe: str, appareils: list[Appareil], question: str | None) -> str:
@@ -161,10 +206,11 @@ def phrase_type(statut: str, appareils: list[Appareil]) -> str:
     if statut == "fait":
         return "C'est fait."
     if statut == "deja_fait":
-        return "C'est déjà le cas. " + " ".join(f"{a.nom} : {a.grandeur} {_formater(a.valeur)}"
-                                               f"{' ' + a.unite if a.unite else ''}." for a in appareils)
+        return "C'est déjà le cas. " + " ".join(_phrase(a) for a in appareils)
     if statut == "hors_maison":
         return "Je ne m'occupe que de la maison."
+    if statut == "info" and any(a.resultat == "lu" for a in appareils):
+        return ""
     if statut == "refuse":
         raisons = " ".join(a.raison for a in appareils if a.raison)
         return f"Je n'ai pas pu tout faire. {raisons}".strip()

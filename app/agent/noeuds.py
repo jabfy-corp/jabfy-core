@@ -2,6 +2,7 @@
 except reflechir, which publishes the reasoning event; commands only go out through the guard subgraph."""
 import json
 
+import openai
 from jabfy_bus.core.message import Entity, Value, new_message
 from jabfy_bus.core.types import MessageType, TrustLevel
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
@@ -12,7 +13,7 @@ from app.agent.conversion import PARAM_APPAREIL, PARAM_POURCENTAGE, convertir_lu
 from app.agent.etat import MessagesState
 from app.agent.guard import INVALIDE, REFUSEE, EXECUTEE, ECHEC, identifiant_run
 from app.agent.outils import LotDeCommandes
-from app.agent.plan import QUESTION_REFORMULER, Plan, etat_atteint, valider_plan
+from app.agent.plan import MESSAGE_INTROUVABLE, QUESTION_REFORMULER, Plan, etat_atteint, valider_plan
 from app.agent.prompt import PROMPT_FINAL, PROMPT_PLAN, PROMPT_REFLEXION, construire_prompt
 from app.agent.reponse import (ReponseAgent, SortieModele, brouillon, completer, construire_appareils,
                                phrase_type, statut_depuis_code)
@@ -20,6 +21,7 @@ from app.core.guard import SOURCE
 from app.schemas.simulation import ModelProposal
 from app.core.sanitize import sanitize_text, sanitize_tree
 
+ERREURS_SCHEMA = (ValueError, NotImplementedError, TypeError, openai.BadRequestError)
 ARRET_BUDGET, ARRET_REPETITION = "budget", "repetition"
 NOM_REFLEXION = "reflexion"
 
@@ -62,10 +64,18 @@ def _lot_valide(args: dict, echelles: dict[str, int] | None = None) -> tuple[lis
     return [c.model_dump() for c in proposition.commands], []
 
 
-def _entree_agir(prompt: str, messages: list) -> list:
+def _note_plan(plan: dict | None) -> str:
+    if not plan or not plan.get("cibles"):
+        return ""
+    visees = "; ".join(" ".join(str(x) for x in (c["device_id"], c["action"], c.get("valeur"), c.get("unite"))
+                                if x is not None) for c in plan["cibles"])
+    return f"\nPlan validé par le code ({plan['intention']}) : {visees}. Agis sur ces appareils et ces valeurs."
+
+
+def _entree_agir(prompt: str, messages: list, plan: dict | None = None) -> list:
     """The reflection travels as a system note: a trailing assistant turn makes small models answer empty."""
-    plan = [m.content for m in messages if getattr(m, "name", None) == NOM_REFLEXION]
-    note = f"\n\nTon analyse de la demande : {plan[-1]}" if plan else ""
+    reflexion = [m.content for m in messages if getattr(m, "name", None) == NOM_REFLEXION]
+    note = f"\n\nTon analyse de la demande : {reflexion[-1]}{_note_plan(plan)}" if reflexion else ""
     return [SystemMessage(content=prompt + note)] + [m for m in messages if getattr(m, "name", None) != NOM_REFLEXION]
 
 
@@ -79,7 +89,7 @@ async def _sortie_modele(modele, messages: list, brouillon_modele: str, fiches: 
     try:
         sortie = await modele.with_structured_output(SortieModele).ainvoke(entree)
         sortie = SortieModele.model_validate(sortie) if not isinstance(sortie, SortieModele) else sortie
-    except (ValueError, NotImplementedError, TypeError):
+    except ERREURS_SCHEMA:
         return None
     sortie.message = sanitize_text(sortie.message, multiline=True)
     sortie.question = sanitize_text(sortie.question) if sortie.question else None
@@ -102,7 +112,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int):
             sortie = await modele.with_structured_output(Plan).ainvoke(
                 [SystemMessage(content=prompt + "\n\n" + PROMPT_PLAN)] + messages)
             sortie = sortie if isinstance(sortie, Plan) else Plan.model_validate(sortie)
-        except (ValueError, NotImplementedError, TypeError):
+        except ERREURS_SCHEMA:
             return None
         return valider_plan(sortie, contexte)
 
@@ -134,7 +144,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int):
         appels = state.get("appels_llm", 0)
         if appels >= budget_appels:
             return {"statut": ARRET_BUDGET}
-        reponse = await modele_outils.ainvoke(_entree_agir(prompt, state["messages"]))
+        reponse = await modele_outils.ainvoke(_entree_agir(prompt, state["messages"], state.get("plan")))
         deja_vus = {_signature(appel) for message in _depuis_dernier_humain(state["messages"])
                     if isinstance(message, AIMessage) for appel in message.tool_calls}
         if any(_signature(appel) in deja_vus for appel in reponse.tool_calls):
@@ -163,7 +173,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int):
             message = completer(message, fiches)
         elif plan.intention == "preciser":
             fiches, graphe, question = [], "no_action", plan.question
-            statut, message = (("incompris", "Je n'ai pas compris.") if question == QUESTION_REFORMULER
+            statut, message = (("incompris", MESSAGE_INTROUVABLE) if question == QUESTION_REFORMULER
                                else ("question", "J'ai besoin d'une précision."))
         elif plan.intention == "hors_maison":
             fiches, graphe, question, statut = [], "no_action", None, "hors_maison"
@@ -199,15 +209,18 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int):
                 sortie["statut"] = "no_action"
             brouillon_modele, question = None, None
         debut = _depuis_dernier_debut(state.get("etapes", []))
-        fiches = construire_appareils(_depuis_dernier_humain(state["messages"]),
-                                      [e for e in debut if e["type"] == "verdict"], appareils, pourcentages, echelles)
+        humains = _depuis_dernier_humain(state["messages"])
+        demande = next((m.content for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), "")
+        fiches = construire_appareils(humains, [e for e in debut if e["type"] == "verdict"], appareils,
+                                      pourcentages, echelles, demande)
         if brouillon_modele is None:
             brouillon_modele = brouillon(state["messages"])
             modele_sortie = await _sortie_modele(modele, state["messages"], brouillon_modele, fiches)
             if modele_sortie is not None:
                 brouillon_modele, question = modele_sortie.message, modele_sortie.question
         statut = statut_depuis_code(sortie["statut"], fiches, question)
-        message = completer(brouillon_modele.strip() or phrase_type(statut, fiches), fiches)
+        message = completer(brouillon_modele.strip() or phrase_type(statut, fiches), fiches,
+                            phrase_type(statut, fiches))
         reponse = ReponseAgent(statut=statut, message=message, appareils=fiches, question=question)
         sortie["reponse"] = reponse.model_dump()
         texte = f"{message} {question}" if question else message

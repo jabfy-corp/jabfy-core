@@ -9,6 +9,7 @@ from app.agent.reponse import Appareil, _entree_etat
 
 QUESTION_PAR_DEFAUT = "Que souhaitez-vous faire exactement ?"
 QUESTION_REFORMULER = "Pouvez-vous reformuler votre demande ?"
+MESSAGE_INTROUVABLE = "Cet appareil est introuvable dans la maison et je n'ai pas compris votre demande."
 ETAT_VISE = {"turn_on": "ON", "turn_off": "OFF", "lock": "LOCKED", "unlock": "UNLOCKED"}
 
 

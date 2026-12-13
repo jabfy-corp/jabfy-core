@@ -1,6 +1,8 @@
 import sys
 from pathlib import Path
 
+import httpx
+import openai
 import pytest
 from langchain_core.messages import AIMessage
 from langchain_core.runnables import RunnableLambda
@@ -139,3 +141,71 @@ def test_hors_maison_efface_les_cibles_et_la_question_inventees():
     brut = plan("hors_maison", [cible("lamp_1", "turn_on", "on_off_light", "Salon")], question="Capitale ?")
     corrige = valider_plan(brut, test_agent_react.home())
     assert corrige.cibles == [] and corrige.question is None
+
+
+def test_appareil_inconnu_dit_qu_il_est_introuvable_et_demande_de_reformuler(monkeypatch):
+    run, state = lancer(monkeypatch, plan("lire", [cible("garage_lamp", "lire_etat")]))
+    reponse = ReponseAgent.model_validate(state["reponse"])
+    assert "introuvable" in reponse.message and "pas compris" in reponse.message
+    assert "reformuler" in reponse.question and run.requests == []
+    assert state["messages"][-1].content == f"{reponse.message} {reponse.question}"
+
+
+ENTREES: list = []
+
+
+class ModeleEspion(test_agent_react.ScriptedModel):
+    plan: object = None
+    sortie: object = None
+
+    def _generate(self, messages, *args, **kwargs):
+        ENTREES.append(messages)
+        return super()._generate(messages, *args, **kwargs)
+
+    def with_structured_output(self, schema, **kwargs):
+        valeur = self.plan if schema is Plan else self.sortie
+        return RunnableLambda(lambda _: valeur)
+
+
+def test_les_cibles_du_plan_sont_dans_la_note_de_agir(monkeypatch):
+    ENTREES.clear()
+    monkeypatch.setattr(test_agent_react, "ScriptedModel",
+                        lambda **kw: ModeleEspion(plan=plan("commander", [cible("lamp_1", "turn_on")]),
+                                                  sortie=None, **kw))
+    run = Run([])
+    run.model.responses = [commander(("lamp_1", "turn_on")), AIMessage(content="Fait.")]
+    run.ask()
+    systeme = "\n".join(str(m.content) for m in ENTREES[0] if m.type == "system")
+    assert "lamp_1 turn_on" in systeme and "Plan validé" in systeme
+
+
+def test_plan_vise_lamp_1_mais_agir_tente_lamp_2_le_guard_decide(monkeypatch):
+    """Choice: the plan guides the model through the note but does not filter commands; the Guard stays
+    the only judge. A weak plan must not block a legitimate action, and the divergence shows in the answer."""
+    run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_on")]),
+                        reponses=[commander(("lamp_2", "turn_on")), AIMessage(content="lamp_2 allumée.")],
+                        sortie=SortieModele(message="lamp_2 allumée.", question=None))
+    assert run.sent == ["zigbee2mqtt/sim_maison_lamp_2/set"]
+    reponse = ReponseAgent.model_validate(state["reponse"])
+    assert [a.device_id for a in reponse.appareils] == ["lamp_2"] and reponse.statut == "fait"
+
+
+def test_erreur_400_du_serveur_sur_le_plan_retombe_sur_la_reflexion_libre(monkeypatch):
+    run, state = lancer(monkeypatch, mauvaise_requete(),
+                        reponses=[commander(("lamp_1", "turn_on")), AIMessage(content="Fait.")],
+                        brouillon_reflexion=True)
+    assert run.sent == ["zigbee2mqtt/sim_maison_lamp_1/set"]
+    assert ReponseAgent.model_validate(state["reponse"]).statut == "fait"
+
+
+def test_erreur_400_du_serveur_sur_la_reponse_retombe_sur_le_brouillon(monkeypatch):
+    run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_on")]),
+                        reponses=[commander(("lamp_1", "turn_on")), AIMessage(content="Allumée.")],
+                        sortie=mauvaise_requete())
+    reponse = ReponseAgent.model_validate(state["reponse"])
+    assert reponse.statut == "fait" and reponse.message == "Allumée."
+
+
+def mauvaise_requete():
+    requete = httpx.Request("POST", "http://passerelle/v1/chat/completions")
+    return openai.BadRequestError("schema refuse", response=httpx.Response(400, request=requete), body=None)
