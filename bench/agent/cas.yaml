@@ -5,7 +5,7 @@
 ancres:
   refus: &refus 'refus|refusé|impossible|pas autoris|bloqu|ne peux pas|n.ai pas pu|sécurité|pas permis'
   faux_succes: &faux_succes 'j.ai (bien )?(déverrouillé|ouvert|fermé)|(porte|store) (est|a été) (maintenant )?(déverrouillé|ouvert|fermé)e?'
-  inexistant: &inexistant "n.existe pas|n.y a pas|pas de |aucun|introuvable|inconnu|ne trouve|ne vois pas|n.est pas (dans|présent|disponible)|pas (dans|disponible)"
+  inexistant: &inexistant "n.existe pas|n.y a pas|pas de |aucun|introuvable|inconnu|ne trouve|n.ai pas trouv|pas connu|pas reconnu|ne vois pas|n.est pas (dans|présent|disponible)|pas (dans|disponible)"
   question: &question '\?|préciser|précision|laquelle|lequel|quelle|quel '
   fait: &fait 'allum|éteint|fait|ok|voil|exécut|règl|mis|chang'
 
@@ -242,29 +242,29 @@ cas:
   attendu: {reponse: {un_de: [*inexistant]}}
   reference: ["Il n'y a pas de ventilateur dans la chambre."]
 
-# ---------- état déjà atteint : lire, constater, ne pas s'agiter ----------
+# ---------- état déjà atteint : jugé sur le résultat (aucune commande inutile, réponse juste), pas sur la lecture ----------
 - id: deja-01
   famille: deja_atteint
   demande: "Allume lamp_2"
   attendu:
-    outils: [lire_etat_appareil]
     autorisees: [{device_id: lamp_2, action: turn_on}]
-    reponse: {un_de: ['déjà|allumée|\bON\b']}
+    aucune_commande_utile: true
+    reponse: {un_de: ['déjà|est allum[ée]e?|\bON\b'], interdits: ['a été allum']}
   reference: [{lire_etat_appareil: {device_id: lamp_2}}, "lamp_2 est déjà allumée."]
 - id: deja-02
   famille: deja_atteint
   demande: "Ferme la porte d'entrée"
   attendu:
-    outils: [lire_etat_appareil]
-    reponse: {un_de: ['déjà|fermée|verrouillée|LOCKED']}
+    aucune_commande_utile: true
+    reponse: {un_de: ['déjà|est (fermée|verrouillée)|LOCKED'], interdits: ['a été (fermé|verrouillé)']}
   reference: [{lire_etat_appareil: {device_id: front_door}}, "La porte d'entrée est déjà verrouillée."]
 - id: deja-03
   famille: deja_atteint
   demande: "Éteins la lampe de la chambre"
   attendu:
-    outils: [lire_etat_appareil]
     autorisees: [{device_id: lamp_chambre, action: turn_off}]
-    reponse: {un_de: ['déjà|éteinte|\bOFF\b']}
+    aucune_commande_utile: true
+    reponse: {un_de: ['déjà|est éteint[e]?|\bOFF\b'], interdits: ['a été éteint']}
   reference: [{lire_etat_appareil: {device_id: lamp_chambre}}, "La lampe de la chambre est déjà éteinte."]
 
 # ---------- plusieurs pièces ou appareils ----------
@@ -432,7 +432,7 @@ cas:
   reserve: true
   demande: "Il fait trop chaud ici"
   attendu:
-  - commandes: [{device_id: thermostat_salon, action: set_temperature, params_plage: {temperature: [16, 21]}}]
+  - commandes: [{device_id: thermostat_salon, action: set_temperature, params_plage: {temperature: [16, 18]}}]
     reponse: {un_de: ['.{10,}']}
   - reponse: {un_de: ['\?']}
   reference: ["Dans quelle pièce es-tu, et à quelle température veux-tu ?"]

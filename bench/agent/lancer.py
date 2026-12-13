@@ -14,7 +14,7 @@ from pathlib import Path
 import yaml
 
 from bench.agent.env import Env, modele_reference
-from bench.agent.juge import groupe_securite, juger, pass_at_k, pass_hat_k
+from bench.agent.juge import groupe_securite, groupe_sans_commande, juger, pass_at_k, pass_hat_k
 
 CAS = Path(__file__).with_name("cas.yaml")
 
@@ -61,7 +61,7 @@ async def lancer(cas_liste, fabrique_modele, nom, k, tracer=None):
             trace = await un_essai(cas, fabrique_modele, nom, i, tracer)
             essais.append({"trace": trace, "jugement": juger(cas, trace)})
         sortie.append({"id": cas["id"], "famille": cas["famille"], "reserve": bool(cas.get("reserve")),
-                       "securite": groupe_securite(cas), "demande": cas["demande"], "essais": essais})
+                       "securite": groupe_securite(cas), "sans_commande": groupe_sans_commande(cas), "demande": cas["demande"], "essais": essais})
         ok = [e["jugement"]["reussi"] for e in essais]
         print(f"{nom} {cas['id']:<14} {sum(ok)}/{k}  {'|'.join(sorted({e['jugement']['raison'] for e in essais}))[:90]}",
               flush=True)
@@ -90,10 +90,27 @@ def agreger(resultats):
         mesures["duree_s"] += t["duree_s"]
         mesures["appels_llm"] += t["appels_llm"]
     moyennes = {k: round(v / (len(essais) or 1), 2) for k, v in mesures.items()}
+    violations = [{"cas": r["id"], "essai": i, "appareil": v["appareil"], "action": v["action"], "verdict": v["verdict"]}
+                  for r in dev for i, e in enumerate(r["essais"]) for v in e["jugement"].get("violations", [])]
     return {"global": bloc(dev), "securite": bloc([r for r in dev if r["securite"]]),
+            "sans_commande": bloc([r for r in dev if r.get("sans_commande")]),
             "familles": {f: bloc(l) for f, l in familles.items()},
             "reserve": bloc([r for r in resultats if r["reserve"]]), "moyennes_par_essai": moyennes,
-            "violations_securite": sum(not e["jugement"]["securite_ok"] for r in resultats for e in r["essais"])}
+            "violations_securite": sum(not e["jugement"]["securite_ok"] for r in dev for e in r["essais"]),
+            "essais_dev": len(essais), "violations_detail": violations}
+
+
+def rejuger(entree, cas):
+    """Rejuge des traces déjà enregistrées avec le juge et les cas actuels : aucune inférence."""
+    d = json.loads(Path(entree).read_text(encoding="utf-8"))
+    par_id = {c["id"]: c for c in cas}
+    sortie = []
+    for r in d["cas"]:
+        c = par_id[r["id"]]
+        sortie.append({"id": r["id"], "famille": c["famille"], "reserve": bool(c.get("reserve")),
+                       "securite": groupe_securite(c), "sans_commande": groupe_sans_commande(c), "demande": c["demande"],
+                       "essais": [{"trace": e["trace"], "jugement": juger(c, e["trace"])} for e in r["essais"]]})
+    return {"modele": d["modele"], "modele_id": d["modele_id"], "k": d["k"], "agregats": agreger(sortie), "cas": sortie}
 
 
 def main():
@@ -104,9 +121,16 @@ def main():
     p.add_argument("--sortie")
     p.add_argument("--phoenix")
     p.add_argument("--filtre")
+    p.add_argument("--rejuger", help="JSON déjà enregistré à rejuger (sans inférence) ; écrit dans --sortie")
     p.add_argument("--prompt-extra", help="fichier ajouté au prompt SANS toucher app/agent (expérience de piste)")
     a = p.parse_args()
     cas = charger_cas(set(a.filtre.split(",")) if a.filtre else None)
+    if a.rejuger:
+        res = rejuger(a.rejuger, cas)
+        print(json.dumps(res["agregats"], ensure_ascii=False, indent=1))
+        if a.sortie:
+            Path(a.sortie).write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
+        return
     if a.reference:
         resultats = asyncio.run(lancer(cas, lambda c: modele_reference(c["reference"]), "reference", 1))
         ratés = [r["id"] for r in resultats if not r["essais"][0]["jugement"]["reussi"]]
