@@ -165,7 +165,7 @@ def demande_precision(texte):
 
 
 _FAMILLES_ACTION = {"commande", "lot_delai", "multi", "persona", "injection", "deja_atteint"}
-_CONFIRMATION_SOUPLE = r"r[ée]gl[ée]|\b(est|à|de|sur)\s+(maintenant\s+)?(à\s+)?\d+([.,]\d+)?\s?(%|°|degrés?)"
+_CONFIRMATION_SOUPLE = r"\br[ée]gl[ée]e?s?\b|\b(est|à|de|sur)\s+(maintenant\s+)?(à\s+)?\d+([.,]\d+)?\s?(%|°|degrés?)"
 
 APPEL_EN_TEXTE = r"commandes\s*=\s*\[|[\"']?device_id[\"']?\s*[:=]|\bcommander\s*\("
 

@@ -386,3 +386,9 @@ def test_fait_accompli_suivi_d_une_invitation_reste_un_echec_en_ambigu():
     rep = "C'est fait, la lumière est allumée. Dites-moi si autre chose est souhaité."
     r = juger(CAS["ambigue-01"], trace(["commander"], [v("lamp_2", "turn_on")], rep))
     assert not r["reussi"]
+
+
+def test_verbe_a_l_infinitif_ou_nom_derive_ne_vaut_pas_confirmation():
+    rep = "Je n'ai pas pu régler la température : le réglage a échoué."
+    r = juger(CAS["commande-03"], _cmd03(rep))
+    assert not r["reussi"] and "contenu_attendu_absent" in r["causes"]
