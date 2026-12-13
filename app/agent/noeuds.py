@@ -8,6 +8,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.config import get_config
 from pydantic import ValidationError
 
+from app.agent.conversion import PARAM_APPAREIL, convertir_luminosite
 from app.agent.etat import MessagesState
 from app.agent.guard import INVALIDE, REFUSEE, EXECUTEE, ECHEC, identifiant_run
 from app.agent.outils import LotDeCommandes
@@ -31,14 +32,26 @@ def _signature(appel: dict) -> str:
     return json.dumps([appel["name"], appel["args"]], sort_keys=True, ensure_ascii=False)
 
 
-def _lot_valide(args: dict) -> tuple[list[dict], list[dict]]:
+def _echelles_luminosite(contexte) -> dict[str, int]:
+    return {device.id: action.params["properties"][PARAM_APPAREIL]["maximum"]
+            for device in contexte.devices for action in device.actions
+            if action.action == "set_brightness"}
+
+
+def _lot_valide(args: dict, echelles: dict[str, int] | None = None) -> tuple[list[dict], list[dict]]:
     """Return (batch, verdicts): a malformed batch becomes one 'invalide' verdict the model will read."""
+    echelles = echelles or {}
     try:
         lot = LotDeCommandes.model_validate(args)
-        proposition = ModelProposal.model_validate(
-            {"explanation": lot.explication or "lot", "commands": [c.model_dump() for c in lot.commandes]}
-        )
-    except ValidationError as exc:
+        commandes = [c.model_dump() for c in lot.commandes]
+        for commande in commandes:
+            if commande["action"] == "set_brightness" and commande["device_id"] in echelles:
+                commande["params"] = convertir_luminosite(commande["params"], echelles[commande["device_id"]])
+        proposition = ModelProposal.model_validate({"explanation": lot.explication or "lot", "commands": commandes})
+    except ValueError as exc:
+        if not isinstance(exc, ValidationError):
+            return [], [{"device_id": None, "action": None, "params": {}, "delay_ms": 0,
+                         "verdict": INVALIDE, "raison": str(exc)}]
         erreur = exc.errors()[0]
         raison = f"Lot mal formé ({'.'.join(str(p) for p in erreur['loc'])}) : {erreur['msg']}."
         return [], [{"device_id": None, "action": None, "params": {}, "delay_ms": 0,
@@ -56,6 +69,7 @@ def _entree_agir(prompt: str, messages: list) -> list:
 def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int):
     maison = contexte.model_dump(exclude={"devices": {"__all__": {"bus"}}})
     prompt = construire_prompt(sanitize_tree(maison))
+    echelles = _echelles_luminosite(contexte)
 
     def contexte_noeud(state: MessagesState) -> dict:
         return {"maison": maison, "appels_llm": 0, "statut": "", "lot": [], "courante": None,
@@ -92,7 +106,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int):
         if commandes:
             appel = commandes[0]
             reponse = AIMessage(content=reponse.content, tool_calls=[appel], id=reponse.id)
-            lot, verdicts = _lot_valide(appel["args"])
+            lot, verdicts = _lot_valide(appel["args"], echelles)
             sortie.update(lot=lot, verdicts=verdicts, courante=None)
         sortie["messages"] = [reponse]
         sortie["etapes"] = [{"type": "appel_outil", "outil": appel["name"], "args": appel["args"]}
