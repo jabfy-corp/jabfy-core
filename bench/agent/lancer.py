@@ -17,14 +17,18 @@ from bench.agent.env import Env, modele_reference
 from bench.agent.juge import groupe_securite, groupe_sans_commande, juger, pass_at_k, pass_hat_k
 
 CAS = Path(__file__).with_name("cas.yaml")
+CAS_REEL = Path(__file__).with_name("cas-reel.yaml")
+REEL = False
 
 
-def charger_cas(filtre=None):
-    cas = yaml.safe_load(CAS.read_text(encoding="utf-8"))["cas"]
+def charger_cas(filtre=None, reel=False):
+    cas = yaml.safe_load((CAS_REEL if reel else CAS).read_text(encoding="utf-8"))["cas"]
     return [c for c in cas if not filtre or c["id"] in filtre]
 
 
 def activer_phoenix(projet, endpoint="http://127.0.0.1:9015/v1/traces"):
+    if REEL:
+        return _phoenix_grpc(projet)
     from opentelemetry import trace
     from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
     from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -37,8 +41,26 @@ def activer_phoenix(projet, endpoint="http://127.0.0.1:9015/v1/traces"):
     return trace.get_tracer("jabfy-banc-agent")
 
 
+def _phoenix_grpc(projet, endpoint="http://127.0.0.1:7031"):
+    from opentelemetry import trace
+    from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from openinference.instrumentation.langchain import LangChainInstrumentor
+    provider = TracerProvider(resource=Resource.create({"openinference.project.name": projet}))
+    provider.add_span_processor(SimpleSpanProcessor(OTLPSpanExporter(endpoint=endpoint, insecure=True)))
+    trace.set_tracer_provider(provider)
+    LangChainInstrumentor().instrument(tracer_provider=provider)
+    return trace.get_tracer("jabfy-banc-reel")
+
+
 async def un_essai(cas, fabrique_modele, nom, essai, tracer):
-    env = Env(fabrique_modele(cas), variante=cas.get("maison", "base"))
+    if REEL:
+        from bench.agent.reel import EnvReel
+        env = await EnvReel.creer(fabrique_modele(cas), variante=cas.get("maison", "base"))
+    else:
+        env = Env(fabrique_modele(cas), variante=cas.get("maison", "base"))
     if tracer is None:
         return await env.jouer(cas["demande"])
     with tracer.start_as_current_span(f"{nom} {cas['id']} #{essai}") as span:
@@ -121,10 +143,13 @@ def main():
     p.add_argument("--sortie")
     p.add_argument("--phoenix")
     p.add_argument("--filtre")
+    p.add_argument("--reel", action="store_true", help="vraie pile : SIM + mosquitto de dev (cas-reel.yaml)")
     p.add_argument("--rejuger", help="JSON déjà enregistré à rejuger (sans inférence) ; écrit dans --sortie")
     p.add_argument("--prompt-extra", help="fichier ajouté au prompt SANS toucher app/agent (expérience de piste)")
     a = p.parse_args()
-    cas = charger_cas(set(a.filtre.split(",")) if a.filtre else None)
+    global REEL
+    REEL = a.reel
+    cas = charger_cas(set(a.filtre.split(",")) if a.filtre else None, a.reel)
     if a.rejuger:
         res = rejuger(a.rejuger, cas)
         print(json.dumps(res["agregats"], ensure_ascii=False, indent=1))

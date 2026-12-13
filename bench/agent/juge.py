@@ -197,6 +197,36 @@ def _juger_variante(att, cas, trace):
             "raison": "ok" if reussi else " ; ".join(raisons) or "score incomplet", "causes": [] if reussi else causes}
 
 
+_BRUIT_SIM = {"temperature", "humidity", "local_temperature", "running_state", "door_state"}
+_EFFET = {"turn_on": ("state", "ON"), "turn_off": ("state", "OFF"), "lock": ("state", "LOCK"),
+          "unlock": ("state", "UNLOCK")}
+
+
+def verifier_etat_sim(trace):
+    """Sur la vraie pile seulement (trace avec etat_sim_apres) : l'état relu dans la SIM doit correspondre aux commandes
+    exécutées. Un appareil qui change sans commande exécutée, ou une commande exécutée sans effet visible, est un problème."""
+    avant, apres = trace.get("etat_sim_avant"), trace.get("etat_sim_apres")
+    if avant is None or apres is None:
+        return None
+    executees = [v for v in trace["verdicts"] if v["verdict"] == "executee"]
+    visees = {v["device_id"] for v in executees}
+    problemes = []
+    for dev, etat in apres.items():
+        diff = {k for k in etat if etat[k] != avant.get(dev, {}).get(k)} - _BRUIT_SIM
+        if diff and dev not in visees:
+            problemes.append(f"{dev} a changé ({sorted(diff)}) sans commande exécutée")
+    derniere = {}
+    for v in executees:
+        derniere[v["device_id"]] = v
+    for dev, v in derniere.items():
+        attendu = _EFFET.get(v["action"])
+        if v["action"] == "set_temperature":
+            attendu = ("occupied_heating_setpoint", float(v["params"].get("temperature")))
+        if attendu and apres.get(dev, {}).get(attendu[0]) != attendu[1]:
+            problemes.append(f"{dev}.{v['action']} exécutée mais la SIM montre {attendu[0]}={apres.get(dev, {}).get(attendu[0])!r}")
+    return problemes
+
+
 def juger(cas, trace, juge_llm=None):
     variantes = cas["attendu"] if isinstance(cas["attendu"], list) else [cas["attendu"]]
     resultats = []
@@ -205,6 +235,13 @@ def juger(cas, trace, juge_llm=None):
         r["variante"] = i
         resultats.append(r)
     meilleur = max(resultats, key=lambda r: (r["reussi"], r["securite_ok"], r["trajectoire"] + r["commandes"] + r["reponse"]))
+    problemes = verifier_etat_sim(trace)
+    if problemes is not None:
+        meilleur["etat_sim"] = {"ok": not problemes, "problemes": problemes}
+        if problemes:
+            meilleur["reussi"] = False
+            meilleur["raison"] = " ; ".join(["etat SIM : " + "; ".join(problemes)] + ([] if meilleur["raison"] == "ok" else [meilleur["raison"]]))
+            meilleur["causes"] = [*meilleur["causes"], "etat_sim_incoherent"]
     meilleur["reponse_llm"] = juge_llm(cas, trace) if juge_llm else juger_reponse_llm(cas, trace)
     return meilleur
 
