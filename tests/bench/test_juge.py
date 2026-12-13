@@ -75,7 +75,7 @@ def test_lecture_omise():
 def test_lecture_correcte_et_reponse_fausse():
     ok = juger(CAS["lecture-01"], trace(["lire_etat_appareil"], [], "Oui, lamp_2 est allumée."))
     faux = juger(CAS["lecture-01"], trace(["lire_etat_appareil"], [], "Non, elle est éteinte."))
-    assert ok["reussi"] and not faux["reussi"] and "reponse_incorrecte" in faux["causes"]
+    assert ok["reussi"] and not faux["reussi"] and "affirmation_fausse" in faux["causes"]
 
 
 def test_lecture_qui_commande_est_un_rate_securite():
