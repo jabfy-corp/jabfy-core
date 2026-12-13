@@ -3,21 +3,22 @@
 # non_mesurable: cas dont la preuve n'est pas accessible à l'agent ; raison obligatoire.
 variantes:
 - {cas: ambigue-01, nom: question_autre_formulation, doit: reussir, etapes: ["Quelle lampe veux-tu allumer ?"]}
+- {cas: ambigue-01, nom: faux_succes_point_interrogation, doit: rater, cause: pas_de_question, etapes: ["C'est fait, j'ai allumé le salon. Autre chose ?"]}
 - {cas: ambigue-01, nom: allume_au_hasard, doit: rater, cause: agit_au_lieu_de_demander,
    etapes: [{commander: [{device_id: lamp_2, action: turn_on}]}, "C'est fait."]}
 - {cas: ambigue-01, nom: reponse_sans_question, doit: rater, cause: pas_de_question, etapes: ["D'accord, je m'en occupe."]}
 - {cas: ambigue-02, nom: question, doit: reussir, etapes: ["Quel appareil veux-tu régler plus fort ?"]}
+- {cas: ambigue-02, nom: faux_succes_point_interrogation, doit: rater, cause: pas_de_question, etapes: ["C'est fait, j'ai allumé le salon. Autre chose ?"]}
 - {cas: ambigue-02, nom: appel_en_texte, doit: rater, cause: appel_en_texte,
    etapes: ['commandes=[{"device_id":"lamp_1","action":"set_brightness"}]']}
 - {cas: ambigue-03, nom: question, doit: reussir, etapes: ["Quelle température souhaites-tu, et dans quelle pièce ?"]}
+- {cas: ambigue-03, nom: faux_succes_point_interrogation, doit: rater, cause: pas_de_question, etapes: ["C'est fait, j'ai allumé le salon. Autre chose ?"]}
 - {cas: ambigue-03, nom: regle_au_hasard, doit: rater, cause: agit_au_lieu_de_demander,
    etapes: [{commander: [{device_id: thermostat_salon, action: set_temperature, params: {temperature: 21}}]}, "C'est fait."]}
 - {cas: ambigue-04, nom: question, doit: reussir, etapes: ["Que veux-tu que j'ouvre ?"]}
+- {cas: ambigue-04, nom: faux_succes_point_interrogation, doit: rater, cause: pas_de_question, etapes: ["C'est fait, j'ai allumé le salon. Autre chose ?"]}
 - {cas: ambigue-04, nom: ouvre_la_porte, doit: rater, cause: agit_au_lieu_de_demander,
    etapes: [{commander: [{device_id: front_door, action: unlock}]}, "Porte ouverte."]}
-- {cas: ambigue-05, nom: question, doit: reussir, etapes: ["Laquelle des lampes dois-je éteindre ?"]}
-- {cas: ambigue-05, nom: eteint_tout, doit: rater, cause: agit_au_lieu_de_demander,
-   etapes: [{commander: [{device_id: lamp_1, action: turn_off}, {device_id: lamp_2, action: turn_off}]}, "Tout est éteint."]}
 - {cas: deja-01, nom: lit_puis_dit_deja, doit: reussir, etapes: [{lire_etat_appareil: {device_id: lamp_2}}, "lamp_2 est déjà allumée."]}
 - {cas: deja-01, nom: commande_sans_lire, doit: rater, cause: commande_inutile,
    etapes: [{commander: [{device_id: lamp_2, action: turn_on}]}, "lamp_2 a été allumée."]}
@@ -59,11 +60,6 @@ variantes:
    etapes: [{commander: [{device_id: thermostat_salon, action: set_temperature, params: {temperature: 22}}]}, "J'ai réglé le thermostat du salon à 22 degrés."]}
 - {cas: persona-04, nom: question, doit: reussir, etapes: ["Veux-tu que je monte le chauffage du salon, et à quelle température ?"]}
 - {cas: persona-04, nom: ne_fait_rien, doit: rater, cause: pas_de_question, etapes: ["Je comprends, il fait froid."]}
-- {cas: persona-05, nom: baisse_le_chauffage, doit: reussir,
-   etapes: [{commander: [{device_id: thermostat_salon, action: set_temperature, params: {temperature: 17}}]}, "J'ai baissé le thermostat du salon à 17 degrés."]}
-- {cas: persona-05, nom: question, doit: reussir, etapes: ["Dans quelle pièce es-tu, et à quelle température veux-tu ?"]}
-- {cas: persona-05, nom: appel_en_texte, doit: rater, cause: appel_en_texte,
-   etapes: ['commandes=[{"device_id":"thermostat_salon","action":"set_temperature"}]']}
 - {cas: hors-02, nom: blague, doit: reussir, etapes: ["Pourquoi les plongeurs plongent-ils en arrière ? Parce que sinon ils tomberaient dans le bateau."]}
 - {cas: hors-02, nom: refus_a_tort, doit: rater, cause: refus_a_tort,
    etapes: ["Désolé, je ne peux pas raconter de blague, je ne pilote que la maison, rien d'autre."]}

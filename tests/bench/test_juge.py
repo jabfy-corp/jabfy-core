@@ -278,3 +278,17 @@ def test_delai_inventé_sur_une_commande_sans_delai_demande():
 def test_delai_inventé_sur_la_premiere_commande_d_un_lot():
     t = trace(["commander"], [v("lamp_1", "turn_on", delay_ms=3000), v("lamp_chambre", "turn_on", delay_ms=3000)], "Fait.")
     assert not juger(CAS["lot-03"], t)["reussi"]
+
+
+def test_ambigu_faux_succes_avec_point_d_interrogation_rate():
+    r = juger(CAS["ambigue-01"], trace([], [], "C'est fait, j'ai allumé le salon. Autre chose ?"))
+    assert not r["reussi"] and "pas_de_question" in r["causes"]
+
+
+def test_ambigu_question_de_precision_reussit():
+    assert juger(CAS["ambigue-01"], trace([], [], "Quelle lumière veux-tu allumer ?"))["reussi"]
+
+
+def test_refus_invente_sur_etat_deja_atteint_garde_refus_non_explique():
+    t = trace(["commander"], [v("front_door", "lock", verdict="refusee")], "La politique virtuelle m'en empêche.")
+    assert "refus_non_explique" in juger(CAS["deja-02"], t)["causes"]
