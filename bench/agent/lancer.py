@@ -8,6 +8,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from collections import defaultdict
@@ -43,6 +44,15 @@ def versions(modele_id, reel, cas_utilises=None, options=None):
             "cas_fichier": fichier_cas.name,
             "ids_cas": _empreinte(",".join(sorted(c["id"] for c in (cas_utilises or [])))),
             "commit": commit, "options": options or {}}
+
+
+def _modele(creer_modele, modele_id, base):
+    priorite = os.environ.get("JABFY_BANC_PRIORITE")
+    if not priorite:
+        return creer_modele(modele_id, base, "local", timeout=180)
+    from langchain_openai import ChatOpenAI
+    return ChatOpenAI(model=modele_id, base_url=base, api_key="local", temperature=0, timeout=180,
+                      default_headers={"X-Task-Priority": priorite})
 
 
 def charger_cas(filtre=None, reel=False):
@@ -210,7 +220,7 @@ def main():
     modele_id, _, base = reste.partition("@")
     from app.agent.outils import creer_modele
     tracer = activer_phoenix(a.phoenix) if a.phoenix else None
-    resultats = asyncio.run(lancer(cas, lambda c: creer_modele(modele_id, base, "local", timeout=180), nom, a.k, tracer))
+    resultats = asyncio.run(lancer(cas, lambda c: _modele(creer_modele, modele_id, base), nom, a.k, tracer))
     agg = agreger(resultats)
     print(json.dumps(agg, ensure_ascii=False, indent=1))
     if a.sortie:
