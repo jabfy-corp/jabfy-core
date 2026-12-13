@@ -5,7 +5,11 @@ import time
 from collections import OrderedDict
 from typing import Any
 
+import copy
+import operator
+
 from langchain_core.messages import BaseMessage
+from langgraph.graph.message import add_messages
 
 
 def jsonable(value: Any) -> Any:
@@ -42,3 +46,32 @@ class RunObserver:
     def finished(self, run_id: str) -> bool:
         events = self._runs.get(run_id) or []
         return bool(events) and events[-1]["kind"] == "fin"
+
+
+_REDUCTEURS = {"messages": add_messages, "etapes": operator.add}
+
+
+class SuiviEtat:
+    """Full agent state rebuilt on the server from the « updates » stream, one copy per graph level.
+    The guard subgraph works on its own copy: its final output reaches the parent as one update of the guard node."""
+
+    def __init__(self, initial: dict[str, Any]) -> None:
+        self._etats: dict[tuple, dict[str, Any]] = {(): copy.deepcopy(initial)}
+
+    def etat(self, chemin: tuple = ()) -> dict[str, Any]:
+        return self._etats.get(chemin) or self._etats[()]
+
+    def appliquer(self, chemin: tuple, maj: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
+        if chemin not in self._etats:
+            self._etats[chemin] = copy.deepcopy(self._etats[()])
+        etat = self._etats[chemin]
+        champs = []
+        for cle, valeur in maj.items():
+            reducteur = _REDUCTEURS.get(cle)
+            etat[cle] = reducteur(etat.get(cle) or [], valeur) if reducteur else valeur
+            champs.append(cle)
+        if chemin:
+            return etat, champs
+        for autre in [c for c in self._etats if c]:
+            del self._etats[autre]
+        return etat, champs

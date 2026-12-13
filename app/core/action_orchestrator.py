@@ -24,7 +24,7 @@ from app.core.bus_runtime import BusRuntime
 from app.core.errors import LLMClientError
 from app.core.llm_client import LLMClient
 from app.core.run_journal import RunJournal
-from app.core.run_observer import RunObserver
+from app.core.run_observer import RunObserver, SuiviEtat
 from app.core.sanitize import MAX_MESSAGE_LENGTH, sanitize_text, sanitize_tree
 from app.schemas.simulation import ProposalRequest, SimulationContext
 from app.simulation.client import SimulationUnavailable
@@ -61,6 +61,7 @@ class ActionOrchestrator:
         observer: RunObserver | None = None,
     ) -> None:
         self._observer = observer
+        self._suivis: dict[str, SuiviEtat] = {}
         self._agent_mode = agent_mode
         self._agent_model = agent_model
         self._checkpointer = InMemorySaver()
@@ -217,10 +218,12 @@ class ActionOrchestrator:
                                   journal=self._journal)
         self._journal.update(job.run_id, status="running")
         config = config_run(job.run_id)
-        self._observe(job.run_id, "debut", model=job.model)
+        entree = {"messages": [HumanMessage(sanitize_text(job.message, MAX_MESSAGE_LENGTH, multiline=True))]}
+        self._suivis[job.run_id] = SuiviEtat(entree)
+        self._observe(job.run_id, "debut", model=job.model, etat=self._suivis[job.run_id].etat())
         try:
             async for namespace, mode, payload in graph.astream(
-                {"messages": [HumanMessage(sanitize_text(job.message, MAX_MESSAGE_LENGTH, multiline=True))]},
+                entree,
                 config, stream_mode=["tasks", "updates"], subgraphs=True,
             ):
                 self._observe_stream(job.run_id, namespace, mode, payload)
@@ -229,6 +232,7 @@ class ActionOrchestrator:
             self._journal.update(job.run_id, status="failed", error="The model backend is unavailable.")
             self._observe(job.run_id, "fin", statut="failed", erreur="The model backend is unavailable.")
             return
+        self._suivis.pop(job.run_id, None)
         status = state["statut"]
         self._observe(job.run_id, "fin", statut=status, appels_llm=state.get("appels_llm"),
                       plan=state.get("plan"), lot=state.get("lot"), verdicts=state.get("verdicts"),
@@ -255,8 +259,12 @@ class ActionOrchestrator:
             else:
                 self._observe(run_id, "tache_debut", noeud=payload["name"], tache=payload["id"], chemin=chemin)
         else:
+            suivi = self._suivis.get(run_id)
             for noeud, maj in payload.items():
-                self._observe(run_id, "maj", noeud=noeud, chemin=chemin, maj=maj)
+                if not isinstance(maj, dict):
+                    continue
+                etat, champs = suivi.appliquer(tuple(chemin), maj) if suivi else (None, [])
+                self._observe(run_id, "maj", noeud=noeud, chemin=chemin, maj=maj, champs=champs, etat=etat)
 
     def _publish_reasoning(self, job: Job, explanation: str, count: int) -> None:
         self.bus.publish(new_message(

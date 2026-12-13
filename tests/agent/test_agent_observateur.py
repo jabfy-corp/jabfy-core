@@ -65,3 +65,26 @@ def test_model_sends_priority_header_only_when_asked():
     sans = creer_modele("m", "http://x/v1", "k")
     assert "X-Task-Priority" in avec.default_headers
     assert "X-Task-Priority" not in (sans.default_headers or {})
+
+
+def test_l_etat_reconstruit_suit_l_etat_final_du_graphe():
+    import asyncio
+    from app.core.run_observer import RunObserver, SuiviEtat
+    from langchain_core.messages import HumanMessage, AIMessage
+
+    suivi = SuiviEtat({"messages": [HumanMessage("a")]})
+    etat, champs = suivi.appliquer((), {"messages": [AIMessage("b")], "etapes": [{"type": "x"}], "plan": {"k": 1}})
+    assert [m.content for m in etat["messages"]] == ["a", "b"] and champs == ["messages", "etapes", "plan"]
+    sous, _ = suivi.appliquer(("guard",), {"etapes": [{"type": "y"}]})
+    assert len(sous["etapes"]) == 2 and len(suivi.etat(())["etapes"]) == 1
+    final, _ = suivi.appliquer((), {"etapes": [{"type": "y"}]})
+    assert len(final["etapes"]) == 2
+
+
+def test_l_etat_du_dernier_noeud_egale_l_etat_final():
+    events, _ = run_observed([commander(("lamp_1", "turn_on")), AIMessage(content="Fait.")])
+    dernier = [e for e in events if e["kind"] == "maj" and e["chemin"] == []][-1]["etat"]
+    fin = events[-1]
+    assert dernier["etapes"] == fin["etapes"] and dernier["verdicts"] == fin["verdicts"]
+    assert dernier["messages"][-1]["content"] == fin["message_final"]
+    assert dernier["statut"] == fin["statut"]

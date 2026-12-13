@@ -1,0 +1,40 @@
+# Pile jabfy-live : mosquitto 1896, SIM 8096, core 8086. Jamais les piles 1894/8091 (interdite) ni 1899/8099 (banc).
+# Le core est en réseau hôte : l'adresse tailnet d'AgentOS (:8444, sans jeton) n'est pas joignable depuis un pont Docker.
+# Il écoute sur la passerelle du réseau de la pile (172.31.96.1), pas sur le réseau local.
+name: jabfy-live
+networks:
+  live:
+    ipam:
+      config: [{subnet: 172.31.96.0/24, gateway: 172.31.96.1}]
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2
+    networks: [live]
+    ports: ["127.0.0.1:1896:1883"]
+    volumes: ["./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro"]
+  core:
+    build: ..
+    image: jabfy-live-core:latest
+    network_mode: host
+    depends_on: [mosquitto]
+    environment:
+      JABFY_HOST: 172.31.96.1
+      JABFY_PORT: "8086"
+      JABFY_SIMULATION_URL: http://127.0.0.1:8096
+      JABFY_MQTT_BROKER: 127.0.0.1:1896
+      JABFY_AGENT_MODE: graphe
+      JABFY_LLM_BASE_URL: https://bosgame-m5.taildcf52d.ts.net:8444/v1
+      JABFY_LLM_PRIORITY: auto
+      JABFY_ALLOWED_ORIGINS: "*"
+    command: ["uvicorn", "app.main:app", "--host", "172.31.96.1", "--port", "8086"]
+  jabfy-sim:
+    image: jabfy-simulation-jabfy-sim:latest
+    networks: [live]
+    depends_on: [mosquitto]
+    ports: ["127.0.0.1:8096:8080"]
+    environment:
+      MQTT_BROKER: mosquitto:1883
+      JABFY_CORE_URL: http://172.31.96.1:8086
+    volumes: ["home-live:/app/data"]
+volumes:
+  home-live:
