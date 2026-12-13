@@ -19,3 +19,4 @@ class MessagesState(TypedDict, total=False):
     reponse: dict[str, Any]
     plan: dict[str, Any] | None
     deja_fait: bool
+    direct: bool

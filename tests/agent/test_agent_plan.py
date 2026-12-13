@@ -197,7 +197,7 @@ class ModeleEspion(test_agent_react.ScriptedModel):
 def test_les_cibles_du_plan_sont_dans_la_note_de_agir(monkeypatch):
     ENTREES.clear()
     monkeypatch.setattr(test_agent_react, "ScriptedModel",
-                        lambda **kw: ModeleEspion(plan=plan("commander", [cible("lamp_1", "turn_on")]),
+                        lambda **kw: ModeleEspion(plan=plan("commander", [cible("lamp_1", "turn_on"), cible("lamp_1", "lire_etat")]),
                                                   sortie=None, **kw))
     run = Run([])
     run.model.responses = [commander(("lamp_1", "turn_on")), AIMessage(content="Fait.")]
@@ -207,7 +207,7 @@ def test_les_cibles_du_plan_sont_dans_la_note_de_agir(monkeypatch):
 
 
 def test_plan_vise_lamp_1_mais_agir_tente_lamp_2_rien_n_est_envoye_et_une_question_est_posee(monkeypatch):
-    run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_on")]),
+    run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_on"), cible("lamp_1", "lire_etat")]),
                         reponses=[commander(("lamp_2", "turn_on")), AIMessage(content="lamp_2 allumée.")],
                         sortie=SortieModele(message="lamp_2 allumée.", question=None))
     assert run.sent == [] and run.requests == []
@@ -217,7 +217,7 @@ def test_plan_vise_lamp_1_mais_agir_tente_lamp_2_rien_n_est_envoye_et_une_questi
 
 
 def test_action_hors_plan_sur_le_bon_appareil_n_est_pas_envoyee(monkeypatch):
-    run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_on")]),
+    run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_on"), cible("lamp_1", "lire_etat")]),
                         reponses=[commander(("lamp_1", "turn_off"))])
     assert run.sent == [] and ReponseAgent.model_validate(state["reponse"]).statut == "question"
 
@@ -252,10 +252,9 @@ def test_erreur_400_du_serveur_sur_le_plan_retombe_sur_la_reflexion_libre(monkey
 
 def test_erreur_400_du_serveur_sur_la_reponse_retombe_sur_le_brouillon(monkeypatch):
     run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_on")]),
-                        reponses=[commander(("lamp_1", "turn_on")), AIMessage(content="Allumée.")],
-                        sortie=mauvaise_requete())
+                        reponses=[], sortie=mauvaise_requete())
     reponse = ReponseAgent.model_validate(state["reponse"])
-    assert reponse.statut == "fait" and reponse.message == "Allumée."
+    assert reponse.statut == "fait" and reponse.message == "C'est fait."
 
 
 def mauvaise_requete():

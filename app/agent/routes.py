@@ -20,3 +20,7 @@ def apres_trouver(state: MessagesState) -> Literal["agir", "repondre"]:
     if state.get("deja_fait") or (plan and plan["intention"] in ("preciser", "hors_maison")):
         return "repondre"
     return "agir"
+
+
+def apres_guard(state: MessagesState) -> Literal["agir", "repondre"]:
+    return "repondre" if state.get("direct") else "agir"

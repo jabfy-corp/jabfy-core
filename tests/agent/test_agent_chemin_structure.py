@@ -29,7 +29,8 @@ def maison():
 
 def test_deux_commandes_un_refus_du_guard_deux_lectures_chainees(monkeypatch):
     demande = "Allume lamp_1, déverrouille la porte, puis dis-moi la température du thermostat et l'état de lamp_1."
-    modele_plan = plan("commander", [cible("lamp_1", "turn_on"), cible("front_door", "unlock")])
+    modele_plan = plan("commander", [cible("lamp_1", "turn_on"), cible("front_door", "unlock"),
+                                      cible("thermo", "lire_etat")])
     sortie = SortieModele(message="Lampe allumée, porte refusée. Il fait 21,5 °C.", question=None)
     monkeypatch.setattr(test_agent_react, "home", maison)
     monkeypatch.setattr(test_agent_react, "ScriptedModel", lambda **kw: ModelePlan(plan=modele_plan, sortie=sortie, **kw))

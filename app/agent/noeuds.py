@@ -9,6 +9,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.config import get_config
 from pydantic import ValidationError
 
+from app.agent.commande import COMMANDES, QUESTION, construire_lot
 from app.agent.conversion import PARAM_APPAREIL, PARAM_POURCENTAGE, convertir_luminosite
 from app.agent.etat import MessagesState
 from app.agent.guard import INVALIDE, REFUSEE, EXECUTEE, ECHEC, identifiant_run
@@ -117,7 +118,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
 
     def contexte_noeud(state: MessagesState) -> dict:
         return {"maison": maison, "appels_llm": 0, "statut": "", "lot": [], "courante": None,
-                "verdicts": [], "plan": None, "deja_fait": False, "etapes": [{"type": "debut"}]}
+                "verdicts": [], "plan": None, "deja_fait": False, "direct": False, "etapes": [{"type": "debut"}]}
 
     async def _plan_modele(messages: list) -> Plan | None:
         try:
@@ -157,11 +158,35 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
             return {}
         demande = next((m.content for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), "")
         plan = valider_plan(trouver_appareil(Plan.model_validate(brut), str(demande), maison_propre), contexte)
+        if etat_atteint(plan, contexte, echelles) is None:
+            lot = construire_lot(plan, contexte, echelles)
+            if lot.statut == QUESTION:
+                plan = plan.model_copy(update={"intention": "preciser", "cibles": [], "question": lot.question})
         return {"plan": plan.model_dump(), "deja_fait": etat_atteint(plan, contexte, echelles) is not None,
                 "etapes": [{"type": "trouver", "intention": plan.intention,
                             "appareils": [c.device_id for c in plan.cibles]}]}
 
+    def commande_directe(state: MessagesState) -> dict | None:
+        """Commands written by the code from the validated plan: no model call, straight to the guard."""
+        if not state.get("plan") or state.get("deja_fait"):
+            return None
+        lot = construire_lot(Plan.model_validate(state["plan"]), contexte, echelles)
+        if lot.statut != COMMANDES:
+            return None
+        args = {"explication": "Commandes écrites par le code à partir du plan.",
+                "commandes": lot.commandes}
+        valides, verdicts = _lot_valide(args, echelles)
+        pourcentages.update(lot.pourcentages)
+        message = AIMessage(content="", tool_calls=[{"name": "commander", "id": "commande-directe", "args": args}])
+        return {"messages": [message], "lot": valides, "verdicts": verdicts, "courante": None, "direct": True,
+                "etapes": [{"type": "appel_outil", "outil": "commander", "args": args, "direct": True}]}
+
     async def agir(state: MessagesState) -> dict:
+        if not state.get("messages") or not isinstance(state["messages"][-1], AIMessage) \
+                or not state["messages"][-1].tool_calls:
+            directe = commande_directe(state)
+            if directe is not None:
+                return directe
         appels = state.get("appels_llm", 0)
         if appels >= budget_appels:
             return {"statut": ARRET_BUDGET}
