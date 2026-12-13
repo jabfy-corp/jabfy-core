@@ -150,6 +150,7 @@ class EnvReel:
             etat = await self.graphe.ainvoke({"messages": [HumanMessage(demande)]}, config_run("run"))
         except Exception as exc:
             erreur = f"{type(exc).__name__}: {exc}"
+        self.etat = etat
         await asyncio.sleep(0.8)
         trace = trace_depuis_etat(etat, self, demande, time.perf_counter() - debut, erreur)
         trace["commandes_mqtt"] = [{"topic": t, "payload": json.loads(p)} for t, p in self.observateur.messages]
