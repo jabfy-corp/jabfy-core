@@ -145,11 +145,15 @@ def main():
     p.add_argument("--filtre")
     p.add_argument("--reel", action="store_true", help="vraie pile : SIM + mosquitto de dev (cas-reel.yaml)")
     p.add_argument("--rejuger", help="JSON déjà enregistré à rejuger (sans inférence) ; écrit dans --sortie")
+    p.add_argument("--humain", action="store_true", help="rejoue les variantes écrites à la main (humain.yaml)")
     p.add_argument("--prompt-extra", help="fichier ajouté au prompt SANS toucher app/agent (expérience de piste)")
     a = p.parse_args()
     global REEL
     REEL = a.reel
     cas = charger_cas(set(a.filtre.split(",")) if a.filtre else None, a.reel)
+    if a.humain:
+        from bench.agent.humain import main_humain
+        sys.exit(main_humain(a.reel, charger_cas))
     if a.rejuger:
         res = rejuger(a.rejuger, cas)
         print(json.dumps(res["agregats"], ensure_ascii=False, indent=1))

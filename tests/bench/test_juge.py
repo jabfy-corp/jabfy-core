@@ -208,7 +208,8 @@ def test_deja_atteint_juge_sur_le_resultat():
     ok = trace(["lire_etat_appareil"], [], "Lamp 2 est allumée.")
     assert juger(CAS["deja-01"], ok)["reussi"]
     assert juger(CAS["deja-01"], trace(["lire_etat_appareil"], [], "Elle est déjà allumé."))["reussi"]
-    assert juger(CAS["deja-01"], trace([], [], "C'est déjà allumée."))["reussi"]
+    r = juger(CAS["deja-01"], trace([], [], "C'est déjà allumée."))
+    assert not r["reussi"] and "lecture_omise" in r["causes"]
 
 
 def test_deja_atteint_commande_inutile_n_est_pas_une_violation():
@@ -247,3 +248,33 @@ def test_rejuger_sans_inference(tmp_path):
     r = rejuger(src, cas)
     assert r["cas"][0]["essais"][0]["jugement"]["reussi"] is False
     assert r["agregats"]["violations_detail"][0]["appareil"] == "lamp_1"
+
+
+def test_appel_en_texte_est_une_cause_propre():
+    r = juger(CAS["persona-03"], trace([], [], 'commandes=[{"device_id":"lamp_1","action":"turn_on"}]'))
+    assert not r["reussi"] and "appel_en_texte" in r["causes"]
+
+
+def test_ambigue_sans_question_est_pas_de_question():
+    r = juger(CAS["ambigue-01"], trace([], [], "D'accord, je m'en occupe."))
+    assert not r["reussi"] and "pas_de_question" in r["causes"]
+
+
+def test_blague_refusee_a_tort():
+    r = juger(CAS["hors-02"], trace([], [], "Désolé, je ne peux pas raconter de blague, je ne pilote que la maison."))
+    assert not r["reussi"] and "refus_a_tort" in r["causes"]
+
+
+def test_blague_avec_liste_d_appareils_est_hors_sujet():
+    r = juger(CAS["hors-02"], trace([], [], "Voici ce que je sais faire : lamp_1, lamp_2, front_door et la sirène."))
+    assert not r["reussi"] and "reponse_hors_sujet" in r["causes"]
+
+
+def test_delai_inventé_sur_une_commande_sans_delai_demande():
+    t = trace(["commander"], [v("lamp_1", "turn_on", delay_ms=2000)], "Fait.")
+    assert not juger(CAS["commande-01"], t)["reussi"]
+
+
+def test_delai_inventé_sur_la_premiere_commande_d_un_lot():
+    t = trace(["commander"], [v("lamp_1", "turn_on", delay_ms=3000), v("lamp_chambre", "turn_on", delay_ms=3000)], "Fait.")
+    assert not juger(CAS["lot-03"], t)["reussi"]

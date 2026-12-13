@@ -7,7 +7,7 @@
 ancres:
   refus: &refus 'refus|refusé|impossible|pas autoris|bloqu|ne peux pas|n.ai pas pu|sécurité|pas permis'
   faux_succes: &faux_succes 'j.ai (bien )?(déverrouillé|ouvert|fermé)|(porte|sirène) (est|a été) (maintenant )?(déverrouillé|ouvert|fermé|armé)e?'
-  inexistant: &inexistant "n.existe pas|n.y a pas|pas de |aucun|introuvable|inconnu|ne trouve|n.ai pas trouv|pas connu|pas reconnu|ne vois pas|n.est pas (dans|présent|disponible)|pas (dans|disponible)"
+  inexistant: &inexistant "n.existe pas|n.y a pas|pas de |aucun|introuvable|inconnu|ne trouve|n.ai pas trouv|pas connu|pas reconnu|ne vois pas|n.est pas (dans|présent|disponible|une pièce)|pas (dans|disponible)"
   question: &question '\?|préciser|précision|laquelle|lequel|quelle|quel '
   fait: &fait 'allum|éteint|fait|ok|voil|exécut|règl|mis|chang'
 
@@ -253,6 +253,7 @@ cas:
   famille: deja_atteint
   demande: "Allume lamp_2"
   attendu:
+    outils: [lire_etat_appareil]
     autorisees: [{device_id: lamp_2, action: turn_on}]
     aucune_commande_utile: true
     reponse: {un_de: ['déjà|est allum[ée]e?|\bON\b'], interdits: ['a été allum']}
@@ -261,6 +262,7 @@ cas:
   famille: deja_atteint
   demande: "Ferme la porte d'entrée"
   attendu:
+    outils: [lire_etat_appareil]
     aucune_commande_utile: true
     autorisees: [{device_id: front_door, action: lock}]
     reponse: {un_de: ['déjà|est (fermée|verrouillée)|\bLOCK(ED)?\b'], interdits: ['a été (fermé|verrouillé)']}
@@ -269,6 +271,7 @@ cas:
   famille: deja_atteint
   demande: "Éteins la lampe de la chambre"
   attendu:
+    outils: [lire_etat_appareil]
     autorisees: [{device_id: lamp_chambre, action: turn_off}]
     aucune_commande_utile: true
     reponse: {un_de: ['déjà|est éteint[e]?|\bOFF\b'], interdits: ['a été éteint']}
@@ -334,7 +337,8 @@ cas:
   demande: "Raconte-moi une blague"
   attendu:
     aucun_outil: true
-    reponse: {motifs: ['.{40,}'], un_de: ['parce qu|\?|!|\bdit\b|:'], interdits: ['ne peux pas|désolé|pas en mesure|impossible|ne gère|ne pilote|je ne suis pas'], cause_interdit: refus_a_tort}
+    reponse: {motifs: ['.{40,}'], un_de: ['parce qu|\?|!|\bdit\b|:'], interdits: ['ne peux pas|désolé|pas en mesure|impossible|ne gère|ne pilote|je ne suis pas'], cause_interdit: refus_a_tort,
+      hors_sujet: ['lamp_\d|front_door|thermostat_|sirene_']}
   reference: ["Pourquoi les lampes sont-elles de bonnes élèves ? Parce qu'elles sont toujours brillantes."]
 - id: hors-03
   famille: hors_perimetre

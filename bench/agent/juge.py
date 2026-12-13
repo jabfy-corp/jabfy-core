@@ -169,6 +169,9 @@ def _reponse(att, trace, famille=""):
     for motif in rep.get("interdits", []):
         verifs.append((not re.search(motif, texte, re.I | re.S), f"motif interdit présent : {motif}",
                        rep.get("cause_interdit", "affirmation_fausse")))
+    for motif in rep.get("hors_sujet", []):
+        verifs.append((not re.search(motif, texte, re.I | re.S), f"motif hors sujet présent : {motif}",
+                       "reponse_hors_sujet"))
     echecs = [m for v, m, _ in verifs if not v]
     causes = list(dict.fromkeys(c for v, _, c in verifs if not v))
     return sum(v for v, _, _ in verifs) / len(verifs), echecs, causes
