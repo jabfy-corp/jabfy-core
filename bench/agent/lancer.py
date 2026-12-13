@@ -104,6 +104,7 @@ def main():
     p.add_argument("--sortie")
     p.add_argument("--phoenix")
     p.add_argument("--filtre")
+    p.add_argument("--prompt-extra", help="fichier ajouté au prompt SANS toucher app/agent (expérience de piste)")
     a = p.parse_args()
     cas = charger_cas(set(a.filtre.split(",")) if a.filtre else None)
     if a.reference:
@@ -111,6 +112,10 @@ def main():
         ratés = [r["id"] for r in resultats if not r["essais"][0]["jugement"]["reussi"]]
         print(f"reference : {len(resultats) - len(ratés)}/{len(resultats)} cas réussis", "ratés :", ratés)
         sys.exit(1 if ratés else 0)
+    if a.prompt_extra:
+        import app.agent.prompt as prompt
+        prompt.SYSTEM_PROMPT = prompt.SYSTEM_PROMPT.replace(
+            "INVENTAIRE :", Path(a.prompt_extra).read_text(encoding="utf-8").strip() + "\nINVENTAIRE :")
     nom, _, reste = a.modele.partition("=")
     modele_id, _, base = reste.partition("@")
     from app.agent.outils import creer_modele
