@@ -46,7 +46,7 @@ class Appareil(BaseModel):
     unite: str | None = None
     valeur_appareil: float | int | str | None = None
     echelle_appareil: str | None = None
-    resultat: Literal["executee", "refusee", "invalide", "echec", "lu"]
+    resultat: Literal["executee", "refusee", "invalide", "echec", "lu", "non_tentee"]
     raison: str | None = None
 
 
@@ -193,6 +193,34 @@ def completer(message: str, appareils: list[Appareil], repli: str = "") -> str:
         return message.strip()
     phrases = [_phrase(a) for a in appareils if a.resultat in APPLIQUEES and a.valeur is not None]
     return " ".join([repli.strip(), *phrases]).strip()
+
+
+def _nom_valeur(entree: Appareil) -> str:
+    return f"{entree.nom} ({_formater(entree.valeur)} {entree.unite})" if _chiffree(entree) else entree.nom
+
+
+def non_tentees(commandes: list[dict], verdicts: list[dict], appareils: dict) -> list[Appareil]:
+    """Commands of a batch the guard never reached because an earlier one was refused or failed."""
+    restantes = list(commandes)
+    for verdict in verdicts:
+        cle = (verdict["device_id"], verdict["action"])
+        index = next((i for i, c in enumerate(restantes) if (c["device_id"], c["action"]) == cle), None)
+        if index is not None:
+            del restantes[index]
+    return [Appareil(device_id=c["device_id"], nom=appareils[c["device_id"]].name if c["device_id"] in appareils
+                     else c["device_id"], action=c["action"], resultat="non_tentee",
+                     raison="Non tentée : une commande précédente du lot a été refusée.") for c in restantes]
+
+
+def phrase_lot_interrompu(appareils: list[Appareil]) -> str:
+    """What was done, refused and not attempted, written by the code from the verdicts."""
+    faits = [_nom_valeur(a) for a in appareils if a.resultat == "executee"]
+    refusees = [f"{_nom_valeur(a)}{' : ' + a.raison if a.raison else ''}" for a in appareils
+                if a.resultat in ("refusee", "invalide", "echec")]
+    pas_tentees = [_nom_valeur(a) for a in appareils if a.resultat == "non_tentee"]
+    parties = [f"{titre} : {sep.join(noms)}." for titre, noms, sep in
+               (("Fait", faits, ", "), ("Refusé", refusees, "; "), ("Non tentée", pas_tentees, ", ")) if noms]
+    return " ".join(parties)
 
 
 def statut_depuis_code(statut_graphe: str, appareils: list[Appareil], question: str | None) -> str:

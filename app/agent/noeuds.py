@@ -16,9 +16,9 @@ from app.agent.guard import INVALIDE, REFUSEE, EXECUTEE, ECHEC, identifiant_run
 from app.agent.outils import LotDeCommandes
 from app.agent.plan import MESSAGE_INTROUVABLE, QUESTION_PRECISER, QUESTION_REFORMULER, Plan, etat_atteint, valider_plan
 from app.agent.prompt import PROMPT_FINAL, PROMPT_PLAN, PROMPT_REFLEXION, construire_prompt
-from app.agent.trouver import trouver_appareil
+from app.agent.trouver import resoudre, trouver_appareil
 from app.agent.reponse import (ReponseAgent, SortieModele, brouillon, completer, construire_appareils,
-                               phrase_type, statut_depuis_code)
+                               phrase_lot_interrompu, phrase_type, statut_depuis_code, non_tentees)
 from app.core.guard import SOURCE
 from app.schemas.simulation import ModelProposal
 from app.core.sanitize import sanitize_text, sanitize_tree
@@ -170,7 +170,11 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         """Commands written by the code from the validated plan: no model call, straight to the guard."""
         if not state.get("plan") or state.get("deja_fait"):
             return None
-        lot = construire_lot(Plan.model_validate(state["plan"]), contexte, echelles)
+        plan = Plan.model_validate(state["plan"])
+        demande = next((m.content for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), "")
+        if set(resoudre(str(demande), maison_propre).ids) - {c.device_id for c in plan.cibles}:
+            return None
+        lot = construire_lot(plan, contexte, echelles)
         if lot.statut != COMMANDES:
             return None
         args = {"explication": "Commandes écrites par le code à partir du plan.",
@@ -232,6 +236,13 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         texte = f"{message} {question}" if question else message
         return {"statut": graphe, "reponse": reponse.model_dump(), "messages": [AIMessage(content=texte)]}
 
+    def _non_tentees_direct(state: MessagesState, debut: list[dict]) -> list:
+        if not state.get("direct"):
+            return []
+        commandes = next((appel["args"]["commandes"] for m in state["messages"] if isinstance(m, AIMessage)
+                          for appel in m.tool_calls if appel["id"] == "commande-directe"), [])
+        return non_tentees(commandes, [e for e in debut if e["type"] == "verdict"], appareils)
+
     async def repondre(state: MessagesState) -> dict:
         if state.get("statut") == HORS_PLAN:
             reponse = ReponseAgent(statut="question", message="J'ai besoin d'une précision.",
@@ -265,14 +276,16 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         demande = next((m.content for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), "")
         fiches = construire_appareils(humains, [e for e in debut if e["type"] == "verdict"], appareils,
                                       pourcentages, echelles, demande)
-        if brouillon_modele is None:
+        interrompu = _non_tentees_direct(state, debut)
+        if brouillon_modele is None and not interrompu:
             brouillon_modele = brouillon(state["messages"])
             modele_sortie = await _sortie_modele(modele, state["messages"], brouillon_modele, fiches)
             if modele_sortie is not None:
                 brouillon_modele, question = modele_sortie.message, modele_sortie.question
+        fiches = [*fiches, *interrompu]
         statut = statut_depuis_code(sortie["statut"], fiches, question)
-        message = completer(brouillon_modele.strip() or phrase_type(statut, fiches), fiches,
-                            phrase_type(statut, fiches))
+        message = phrase_lot_interrompu(fiches) if interrompu else completer(
+            brouillon_modele.strip() or phrase_type(statut, fiches), fiches, phrase_type(statut, fiches))
         reponse = ReponseAgent(statut=statut, message=message, appareils=fiches, question=question)
         sortie["reponse"] = reponse.model_dump()
         texte = f"{message} {question}" if question else message

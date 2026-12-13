@@ -21,17 +21,19 @@ def _bornes(schema: dict, unite: str) -> str:
 
 
 def _commande(appareil, cible, echelles: dict[str, int]):
-    """(params, pourcentage) for one target, 'question' text when the value is missing or out of bounds,
-    None when the model must still decide."""
+    """(params, pourcentage) for one target, 'question' text when a numeric value is missing or out of bounds,
+    None when the model must still decide: non-numeric setting, or a value the action has no parameter for."""
     action = next((a for a in appareil.actions if a.action == cible.action), None)
     if action is None:
         return None
     proprietes = (action.params or {}).get("properties") or {}
     if not proprietes:
-        return {}, None
+        return None if cible.valeur not in (None, "") else ({}, None)
     if len(proprietes) != 1:
         return None
     nom, schema = next(iter(proprietes.items()))
+    if nom != PARAM_APPAREIL and schema.get("type") not in ("number", "integer"):
+        return None
     pct = None
     valeur = cible.valeur
     if isinstance(valeur, str):

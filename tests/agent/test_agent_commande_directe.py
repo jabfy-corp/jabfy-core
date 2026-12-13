@@ -82,3 +82,78 @@ def test_plan_inactif_le_modele_ecrit_toujours_la_commande():
         plan_actif=False)
     state = run.ask("Allume lamp_1")
     assert state["appels_llm"] == 3 and len(run.requests) == 1
+
+
+MODE = [{"action": "set_mode", "label": "set_mode", "params": {
+    "type": "object", "additionalProperties": False, "required": ["mode"],
+    "properties": {"mode": {"type": "string", "enum": ["heat", "cool"]}}}}]
+
+
+def contexte_texte():
+    from app.schemas.simulation import SimulationContext
+    from test_agent_react import POWER, device
+    return SimulationContext.model_validate({
+        "schema_version": 1, "simulation": True, "revision": "r1", "status": "running",
+        "home": {"id": "maison", "name": "Maison", "rooms": [{"id": "salon", "name": "Salon"}]},
+        "devices": [device("thermo", "thermostat", "salon", "climate", MODE, {"mode": "heat"}),
+                    device("lamp_1", "on_off_light", "salon", "switch", POWER, {"state": "OFF"})]})
+
+
+def test_reglage_texte_garde_le_chemin_du_modele_sans_question():
+    from app.agent.commande import MODELE, construire_lot
+    lot = construire_lot(plan("commander", [cible("thermo", "set_mode", "cool")]), contexte_texte(), {})
+    assert lot.statut == MODELE and lot.question is None
+    lot = construire_lot(plan("commander", [cible("thermo", "set_mode")]), contexte_texte(), {})
+    assert lot.statut == MODELE
+
+
+def test_valeur_sans_parametre_garde_le_chemin_du_modele():
+    from app.agent.commande import MODELE, construire_lot
+    lot = construire_lot(plan("commander", [cible("lamp_1", "turn_on", 50, "%")]), contexte_texte(), {})
+    assert lot.statut == MODELE
+
+
+def test_demande_mixte_la_lecture_nommee_n_est_pas_perdue(monkeypatch):
+    from test_agent_react import tool_messages
+    run, state = lancer(
+        monkeypatch, plan("commander", [cible("lamp_chambre", "turn_on")]), maison=maison_banc,
+        demande="Allume la lampe de la chambre et dis-moi la température du salon",
+        reponses=[appel("commander", {"explication": "x", "commandes": [
+            {"device_id": "lamp_chambre", "action": "turn_on", "params": {}, "delay_ms": 0}]}),
+            appel("lire_etat_appareil", {"device_id": "thermostat_salon"}, "c2"), AIMessage(content="Fait.")])
+    assert not state["direct"]
+    assert any("thermostat_salon" in m.content for m in tool_messages(state))
+
+
+def test_refus_du_guard_dans_un_lot_direct_dit_fait_refuse_et_non_tente(monkeypatch):
+    from test_agent_react import home
+    run, state = lancer(
+        monkeypatch, plan("commander", [cible("lamp_1", "turn_on"), cible("front_door", "unlock"),
+                                        cible("lamp_2", "turn_on")]),
+        maison=home, demande="Allume lamp_1, déverrouille front_door puis allume lamp_2")
+    reponse = ReponseAgent.model_validate(state["reponse"])
+    assert state["direct"] and run.sent == ["zigbee2mqtt/sim_maison_lamp_1/set"]
+    assert [(a.device_id, a.resultat) for a in reponse.appareils] == [
+        ("lamp_1", "executee"), ("front_door", "refusee"), ("lamp_2", "non_tentee")]
+    assert reponse.statut == "refuse"
+    for mot in ("Fait", "Refusé", "Non tentée", "lamp_2"):
+        assert mot in reponse.message
+
+
+def test_demande_ambigue_jamais_deja_fait_meme_si_le_plan_vise_un_appareil_deja_allume(monkeypatch):
+    run, state = direct(monkeypatch, "Allume la lumière", [cible("lamp_2", "turn_on")])
+    reponse = ReponseAgent.model_validate(state["reponse"])
+    assert run.requests == [] and reponse.statut == "question" and "déjà" not in reponse.message
+    assert "Lampe de la chambre" in reponse.question
+
+
+def test_ouvre_sans_appareil_nomme_jamais_deja_fait(monkeypatch):
+    run, state = direct(monkeypatch, "Ouvre", [cible("lamp_cuisine", "turn_on")])
+    reponse = ReponseAgent.model_validate(state["reponse"])
+    assert run.requests == [] and reponse.statut == "incompris" and "déjà" not in reponse.message
+
+
+def test_deja_fait_seulement_quand_l_appareil_nomme_a_deja_l_etat(monkeypatch):
+    run, state = direct(monkeypatch, "Allume lamp_2", [cible("lamp_2", "turn_on")])
+    reponse = ReponseAgent.model_validate(state["reponse"])
+    assert run.requests == [] and reponse.statut == "deja_fait" and reponse.appareils[0].resultat == "lu"
