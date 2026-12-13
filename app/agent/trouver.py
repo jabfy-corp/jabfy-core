@@ -4,7 +4,7 @@ import re
 import unicodedata
 from typing import NamedTuple
 
-from app.agent.inventaire import MOTS_FAIBLES, TYPES, nom_court, noms_appareils
+from app.agent.inventaire import MOTS_FAIBLES, MOTS_GENERIQUES, TYPES, nom_court, nom_depuis_identifiant, noms_appareils, types_du_mot
 from app.agent.plan import MESSAGE_INTROUVABLE, QUESTION_PRECISER, QUESTION_REFORMULER, Cible, Plan
 
 ARTICLES = {"le", "la", "les", "l", "un", "une"}
@@ -13,6 +13,9 @@ LOCATIFS_AVEC_ARTICLE = {"de", "a"}
 NEUTRES = {"maison", "piece", "niveau", "pourcent", "pourcentage", "pour", "cent", "degre", "degres", "etat"}
 SEPARATEURS = re.compile(r"[,;]|\b(?:et|puis|ensuite)\b")
 MOTS_NOM_MAX = 6
+PLURIELS = {"tous", "toutes", "deux", "trois", "quatre"}
+CLITIQUES = re.compile(r"-(?:la|le|les|l|moi|lui|y|toi)\b")
+MOT_FAUTE_MIN = 5
 
 
 class Resolution(NamedTuple):
@@ -29,6 +32,20 @@ def normaliser(texte: str) -> list[str]:
             for mot in mots]
 
 
+def _distance(a: str, b: str) -> int:
+    """Edit distance with swapped neighbours counted as one change."""
+    lignes = [list(range(len(b) + 1))]
+    for i, ca in enumerate(a, 1):
+        ligne = [i]
+        for j, cb in enumerate(b, 1):
+            cout = min(lignes[-1][j] + 1, ligne[j - 1] + 1, lignes[-1][j - 1] + (ca != cb))
+            if i > 1 and j > 1 and ca == b[j - 2] and a[i - 2] == cb:
+                cout = min(cout, lignes[-2][j - 2] + 1)
+            ligne.append(cout)
+        lignes.append(ligne)
+    return lignes[-1][-1]
+
+
 def _mots_courts(texte: str) -> set[str]:
     return set(normaliser(nom_court(texte))[:MOTS_NOM_MAX]) - ARTICLES - LOCATIFS - LOCATIFS_AVEC_ARTICLE
 
@@ -43,11 +60,39 @@ class Index:
         self.mots_types = {mot: {t for t, fiche in TYPES.items() if mot in fiche.mots}
                            for fiche in TYPES.values() for mot in fiche.mots}
         tous_pieces = set().union(*self.pieces.values()) if self.pieces else set()
-        self.specifiques = {d["id"]: _mots_courts(d.get("name") or "") - tous_pieces - set(self.mots_types)
+        self.specifiques = {d["id"]: _mots_courts(self._nom_base(d)) - tous_pieces - set(self.mots_types)
                             - set(MOTS_FAIBLES) for d in self.appareils}
+        self.types_de = {d["id"]: self._types_de(d) for d in self.appareils}
         self.identifiants = {d["id"]: normaliser(d["id"])[0] for d in self.appareils}
-        self.connus = (set(self.mots_types) | set(MOTS_FAIBLES) | tous_pieces | NEUTRES | set(self.identifiants.values())
-                       | set().union(*self.specifiques.values(), set()))
+        self.generiques = set(MOTS_GENERIQUES)
+        self.connus = (set(self.mots_types) | set(MOTS_FAIBLES) | tous_pieces | NEUTRES | self.generiques
+                       | set(self.identifiants.values()) | set().union(*self.specifiques.values(), set()))
+
+    @staticmethod
+    def _nom_base(device: dict) -> str:
+        nom = nom_court(device.get("name") or "")
+        return nom if nom and nom != device["id"] else nom_depuis_identifiant(device)
+
+    @staticmethod
+    def _types_de(device: dict) -> set[str]:
+        """The device's own type, unless its id starts with another kind of object (« prise_cafe » typed as a lamp)."""
+        if nom_court(device.get("name") or "") not in ("", device["id"]):
+            return {device["type"]}
+        tete = types_du_mot(normaliser(device["id"].split("_")[0])[0]) if device["id"] else set()
+        return {device["type"]} if not tete or device["type"] in tete else tete
+
+    def corriger(self, mots: list[str]) -> list[str]:
+        """Unknown words close to a known word (one typo) become that word: « lanpe » -> « lampe »."""
+        connus = (self.connus - set(self.identifiants.values())) | set(self.mots_types)
+        proches = {m for m in connus if len(m) >= MOT_FAUTE_MIN}
+        corriges = []
+        for mot in mots:
+            if mot in self.connus or len(mot) < MOT_FAUTE_MIN or mot.isdigit() or "_" in mot:
+                corriges.append(mot)
+                continue
+            voisins = sorted(m for m in proches if abs(len(m) - len(mot)) <= 1 and _distance(mot, m) == 1)
+            corriges.append(voisins[0] if voisins else mot)
+        return corriges
 
 
 def _qualificatifs_inconnus(mots: list[str], connus: set[str]) -> bool:
@@ -60,11 +105,19 @@ def _qualificatifs_inconnus(mots: list[str], connus: set[str]) -> bool:
     return False
 
 
+def _objet_inconnu(mots: list[str], connus: set[str]) -> bool:
+    """True when the word right after an article (« le ventilateur ») is unknown to the inventory."""
+    return any(mot in ARTICLES and i + 1 < len(mots) and mots[i + 1] not in ARTICLES | LOCATIFS | connus
+               and not mots[i + 1].isdigit() and mots[i + 1] not in PLURIELS for i, mot in enumerate(mots))
+
+
 def _candidats(mots: list[str], index: Index, types_herites: set[str]) -> tuple[list[str], set[str]]:
     mentionnes = [d["id"] for d in index.appareils if index.identifiants[d["id"]] in mots]
     if mentionnes:
         return mentionnes, set()
     forts = {t for mot in mots for t in index.mots_types.get(mot, ())}
+    if not forts and set(mots) & index.generiques:
+        forts = set(TYPES)
     faibles = {t for mot in mots for t in MOTS_FAIBLES.get(mot, ())}
     types = forts or faibles
     pieces = {i for i, noms in index.pieces.items() if noms & set(mots)}
@@ -73,10 +126,10 @@ def _candidats(mots: list[str], index: Index, types_herites: set[str]) -> tuple[
         return [], set()
     if not types and not forts:
         types = types_herites
-    if _qualificatifs_inconnus(mots, index.connus):
+    if _qualificatifs_inconnus(mots, index.connus) or _objet_inconnu(mots, index.connus):
         return [], types
     trouves = [d["id"] for d in index.appareils
-               if (not types or d["type"] in types) and (not pieces or d["room_id"] in pieces)
+               if (not types or index.types_de[d["id"]] & types) and (not pieces or d["room_id"] in pieces)
                and (not specifiques or index.specifiques[d["id"]] & specifiques)]
     return trouves, types
 
@@ -86,15 +139,18 @@ def resoudre(demande: str, maison: dict) -> Resolution:
     segments = [s for s in SEPARATEURS.split(demande.lower()) if s and s.strip()]
     ids: list[str] = []
     types: set[str] = set()
+    pluriel_precedent = False
     for segment in segments:
-        mots = normaliser(segment)
+        mots = index.corriger(normaliser(CLITIQUES.sub("", segment)))
         trouves, types_segment = _candidats(mots, index, types)
+        pluriel = _pluriel(segment, index) or (pluriel_precedent and not _types_cites(mots, index))
+        pluriel_precedent = pluriel
         if not trouves and types_segment == set() and not _a_un_signal(mots, index):
             continue
         if not trouves:
             return Resolution("introuvable", [])
         types = types_segment or types
-        if len(trouves) > 1:
+        if len(trouves) > 1 and not pluriel:
             noms = [index.noms[i] for i in trouves]
             return Resolution("plusieurs", trouves, "Quel appareil voulez-vous dire : "
                               + ", ".join(noms[:-1]) + f" ou {noms[-1]} ?")
@@ -102,8 +158,24 @@ def resoudre(demande: str, maison: dict) -> Resolution:
     return Resolution("un", ids) if ids else Resolution("introuvable", [])
 
 
+def _types_cites(mots: list[str], index: Index) -> bool:
+    return bool(set(mots) & (set(index.mots_types) | index.generiques))
+
+
+def _pluriel(segment: str, index: Index) -> bool:
+    """The habitant means all of them: « les deux lampes », « toutes les lampes », « quels appareils »."""
+    sans_accent = "".join(c for c in unicodedata.normalize("NFKD", segment.lower()) if not unicodedata.combining(c))
+    for mot in re.findall(r"\w+", sans_accent):
+        if mot in PLURIELS:
+            return True
+        if len(mot) > 3 and mot.endswith("s") and index.corriger([mot[:-1]])[0] in set(index.mots_types) | index.generiques:
+            return True
+    return False
+
+
 def _a_un_signal(mots: list[str], index: Index) -> bool:
-    return bool(set(mots) & (index.connus - NEUTRES)) or _qualificatifs_inconnus(mots, index.connus)
+    return (bool(set(mots) & (index.connus - NEUTRES)) or _qualificatifs_inconnus(mots, index.connus)
+            or _objet_inconnu(mots, index.connus))
 
 
 def trouver_appareil(plan: Plan, demande: str, maison: dict) -> Plan:
