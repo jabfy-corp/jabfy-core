@@ -58,7 +58,7 @@ def commander(*commandes, call_id="c1"):
 
 
 class Run:
-    def __init__(self, responses, budget=8):
+    def __init__(self, responses, budget=8, plan_actif=True):
         self.context = home()
         self.runtime = BusRuntime(load_config(DEFAULT_BUS_CONFIG).policies)
         self.sent = []
@@ -71,7 +71,7 @@ class Run:
         self.runtime.bus.subscribe("command.requested", self.requests.append)
         self.model = ScriptedModel(responses=[AIMessage(content="Je réfléchis."), *responses])
         self.graph = construire_graphe(self.model, self.runtime.bus, self.context, InMemorySaver(),
-                                       journal=self.journal, budget_appels=budget)
+                                       journal=self.journal, budget_appels=budget, plan_actif=plan_actif)
 
     def ask(self, text="go"):
         return asyncio.run(self.graph.ainvoke({"messages": [HumanMessage(text)]}, config_run("run")))

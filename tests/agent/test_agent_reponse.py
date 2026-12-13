@@ -99,11 +99,10 @@ def test_message_du_modele_conforme_est_utilise(monkeypatch):
     assert state["messages"][-1].content == "La lampe est réglée à 50 %."
 
 
-def test_valeur_oubliee_par_le_modele_ajoutee_par_le_code(monkeypatch):
+def test_valeur_oubliee_par_le_modele_remplace_tout_le_message(monkeypatch):
     sortie = SortieModele(message="C'est fait.", question=None)
     run, state = lancer(monkeypatch, maison_dimmer, [luminosite(50), AIMessage(content="brouillon")], sortie=sortie)
-    assert state["reponse"]["message"].startswith("C'est fait.")
-    assert "50 %" in state["reponse"]["message"]
+    assert state["reponse"]["message"] == "C'est fait. lamp_chambre : luminosité 50 %."
 
 
 def test_precision_demandee_figure_dans_la_reponse(monkeypatch):
@@ -120,7 +119,7 @@ def test_sortie_non_conforme_retombe_sur_le_brouillon(monkeypatch, sortie):
     monkeypatch.setattr(test_agent_react, "ScriptedModel", lambda **kw: modele(sortie=sortie, **kw))
     state = Run([luminosite(50), AIMessage(content="Réglé.")]).ask()
     reponse = ReponseAgent.model_validate(state["reponse"])
-    assert reponse.message.startswith("Réglé.") and "50 %" in reponse.message
+    assert reponse.message == "C'est fait. lamp_chambre : luminosité 50 %."
     assert reponse.statut == "fait"
 
 
@@ -160,8 +159,12 @@ def test_commande_non_appliquee_n_ajoute_aucune_valeur(resultat):
         == "Je n'ai pas pu. Refusé par la sécurité."
 
 
-def test_commande_executee_ajoute_sa_valeur_si_absente():
-    assert completer("Fait.", [_entree("executee")]) == "Fait. lampe : luminosité 50 %."
+def test_commande_executee_dont_la_valeur_manque_remplace_le_message():
+    assert completer("Fait.", [_entree("executee")], "C'est fait.") == "C'est fait. lampe : luminosité 50 %."
+
+
+def test_message_avec_toutes_les_valeurs_est_garde_tel_quel():
+    assert completer("Réglée à 50 %.", [_entree("executee")], "C'est fait.") == "Réglée à 50 %."
 
 
 def test_refus_garde_sa_raison_et_n_affiche_pas_de_valeur(monkeypatch):

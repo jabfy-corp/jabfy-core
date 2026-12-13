@@ -8,8 +8,9 @@ from app.agent.conversion import pourcentage_vers_echelle
 from app.agent.reponse import Appareil, _entree_etat
 
 QUESTION_PAR_DEFAUT = "Que souhaitez-vous faire exactement ?"
-QUESTION_REFORMULER = "Pouvez-vous reformuler votre demande ?"
-MESSAGE_INTROUVABLE = "Cet appareil est introuvable dans la maison et je n'ai pas compris votre demande."
+QUESTION_REFORMULER = "Pouvez-vous reformuler ?"
+QUESTION_PRECISER = "Pouvez-vous préciser l'appareil et l'action souhaités ?"
+MESSAGE_INTROUVABLE = "Je ne trouve pas cet appareil."
 ETAT_VISE = {"turn_on": "ON", "turn_off": "OFF", "lock": "LOCKED", "unlock": "UNLOCKED"}
 
 

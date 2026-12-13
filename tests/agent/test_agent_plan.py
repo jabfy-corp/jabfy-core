@@ -74,7 +74,7 @@ def test_appareil_inconnu_bascule_en_precision(monkeypatch):
     run, state = lancer(monkeypatch, plan("commander", [cible("garage_lamp", "turn_on")]))
     reponse = ReponseAgent.model_validate(state["reponse"])
     assert reponse.statut == "incompris" and run.requests == []
-    assert "pas compris" in reponse.message and "reformul" in reponse.question
+    assert reponse.message == "Je ne trouve pas cet appareil." and "reformul" in reponse.question
     assert reponse.appareils == []
 
 
@@ -90,7 +90,32 @@ def test_etat_deja_atteint_rien_n_est_envoye(monkeypatch):
     run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_off")]))
     reponse = ReponseAgent.model_validate(state["reponse"])
     assert reponse.statut == "deja_fait" and run.requests == [] and run.sent == []
-    assert reponse.appareils[0].resultat == "lu" and reponse.appareils[0].valeur == "éteint"
+    assert reponse.appareils[0].resultat == "lu" and reponse.appareils[0].valeur == "éteinte"
+
+
+def maison_lampe_salon():
+    lampe = device("lamp_1", "on_off_light", "salon", "switch", test_agent_react.POWER, {"state": "OFF"})
+    lampe["name"] = "la lampe du salon"
+    verrou = device("front_door", "door_lock", "entree", "lock", [], {"state": "LOCKED"})
+    verrou["name"] = "la porte d'entrée"
+    return SimulationContext.model_validate({
+        "schema_version": 1, "simulation": True, "revision": "r1", "status": "running",
+        "home": {"id": "maison", "name": "Maison", "rooms": [{"id": "salon", "name": "Salon"},
+                                                             {"id": "entree", "name": "Entrée"}]},
+        "devices": [lampe, verrou]})
+
+
+def test_deja_fait_ecrit_par_le_code_avec_le_nom_de_l_inventaire_et_l_etat_en_francais(monkeypatch):
+    run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_off")]), maison=maison_lampe_salon)
+    assert state["reponse"]["message"] == "C'est déjà le cas : la lampe du salon est éteinte."
+    assert "lamp_1" not in state["reponse"]["message"]
+
+
+@pytest.mark.parametrize("etat,mot", [("ON", "allumée"), ("OFF", "éteinte"), ("LOCKED", "verrouillée"),
+                                      ("UNLOCKED", "déverrouillée")])
+def test_etats_ecrits_au_feminin_en_francais(etat, mot):
+    from app.agent.reponse import ETATS
+    assert ETATS[etat] == mot
 
 
 def test_luminosite_deja_atteinte_donnee_en_pourcentage(monkeypatch):
@@ -146,8 +171,8 @@ def test_hors_maison_efface_les_cibles_et_la_question_inventees():
 def test_appareil_inconnu_dit_qu_il_est_introuvable_et_demande_de_reformuler(monkeypatch):
     run, state = lancer(monkeypatch, plan("lire", [cible("garage_lamp", "lire_etat")]))
     reponse = ReponseAgent.model_validate(state["reponse"])
-    assert "introuvable" in reponse.message and "pas compris" in reponse.message
-    assert "reformuler" in reponse.question and run.requests == []
+    assert reponse.message == "Je ne trouve pas cet appareil."
+    assert reponse.question == "Pouvez-vous reformuler ?" and run.requests == []
     assert state["messages"][-1].content == f"{reponse.message} {reponse.question}"
 
 
@@ -179,15 +204,40 @@ def test_les_cibles_du_plan_sont_dans_la_note_de_agir(monkeypatch):
     assert "lamp_1 turn_on" in systeme and "Plan validé" in systeme
 
 
-def test_plan_vise_lamp_1_mais_agir_tente_lamp_2_le_guard_decide(monkeypatch):
-    """Choice: the plan guides the model through the note but does not filter commands; the Guard stays
-    the only judge. A weak plan must not block a legitimate action, and the divergence shows in the answer."""
+def test_plan_vise_lamp_1_mais_agir_tente_lamp_2_rien_n_est_envoye_et_une_question_est_posee(monkeypatch):
     run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_on")]),
                         reponses=[commander(("lamp_2", "turn_on")), AIMessage(content="lamp_2 allumée.")],
                         sortie=SortieModele(message="lamp_2 allumée.", question=None))
-    assert run.sent == ["zigbee2mqtt/sim_maison_lamp_2/set"]
+    assert run.sent == [] and run.requests == []
     reponse = ReponseAgent.model_validate(state["reponse"])
-    assert [a.device_id for a in reponse.appareils] == ["lamp_2"] and reponse.statut == "fait"
+    assert reponse.statut == "question" and reponse.question and reponse.appareils == []
+    assert state["messages"][-1].content == f"{reponse.message} {reponse.question}"
+
+
+def test_action_hors_plan_sur_le_bon_appareil_n_est_pas_envoyee(monkeypatch):
+    run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_on")]),
+                        reponses=[commander(("lamp_1", "turn_off"))])
+    assert run.sent == [] and ReponseAgent.model_validate(state["reponse"]).statut == "question"
+
+
+def test_commande_conforme_au_plan_part_toujours_au_guard(monkeypatch):
+    run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_on"), cible("lamp_2", "turn_on")]),
+                        reponses=[commander(("lamp_1", "turn_on"), ("lamp_2", "turn_on")), AIMessage(content="Fait.")])
+    assert len(run.sent) == 2
+
+
+def test_plan_desactive_la_reflexion_libre_remplace_le_plan(monkeypatch):
+    monkeypatch.setattr(test_agent_react, "ScriptedModel",
+                        lambda **kw: ModelePlan(plan=plan("commander", [cible("lamp_1", "turn_off")]), **kw))
+    run = Run([commander(("lamp_2", "turn_on")), AIMessage(content="Fait.")], plan_actif=False)
+    state = run.ask()
+    assert run.sent == ["zigbee2mqtt/sim_maison_lamp_2/set"] and state["plan"] is None
+    assert ReponseAgent.model_validate(state["reponse"]).statut == "fait"
+
+
+def test_plan_actif_par_defaut(monkeypatch):
+    run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_off")]))
+    assert state["plan"] is not None and run.requests == []
 
 
 def test_erreur_400_du_serveur_sur_le_plan_retombe_sur_la_reflexion_libre(monkeypatch):

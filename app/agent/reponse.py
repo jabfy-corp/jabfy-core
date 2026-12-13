@@ -16,8 +16,8 @@ UNITES = {"temperature": "°C", "local_temperature": "°C", "occupied_heating_se
 GRANDEURS = {"temperature": "température", "local_temperature": "température",
              "occupied_heating_setpoint": "consigne", "humidity": "humidité", "battery": "batterie",
              "brightness": "luminosité"}
-ETATS = {"ON": "allumé", "OFF": "éteint", "LOCKED": "verrouillé", "UNLOCKED": "déverrouillé",
-         "OPEN": "ouvert", "CLOSED": "fermé"}
+ETATS = {"ON": "allumée", "OFF": "éteinte", "LOCKED": "verrouillée", "UNLOCKED": "déverrouillée",
+         "OPEN": "ouverte", "CLOSED": "fermée"}
 STATUTS_CODE = {"completed": "fait", "partial": "refuse", "failed": "refuse", "no_action": "info",
                 "stopped": "incompris"}
 
@@ -174,17 +174,25 @@ def _phrase(entree: Appareil) -> str:
     return f"{entree.nom} : {entree.grandeur} {valeur}."
 
 
+def _phrase_deja_fait(entree: Appareil) -> str:
+    if entree.grandeur == "état":
+        return f"{entree.nom} est {entree.valeur}."
+    valeur = f"{_formater(entree.valeur)} {entree.unite}" if entree.unite else _formater(entree.valeur)
+    return f"{entree.nom} a une {entree.grandeur} de {valeur}."
+
+
 def completer(message: str, appareils: list[Appareil], repli: str = "") -> str:
-    """The message keeps only figures that are facts: otherwise the code's own sentence replaces it.
-    The code then adds the value of every applied command or reading the message leaves out;
-    a refused or invalid command never gets a value sentence."""
+    """The message is kept only if every figure it gives is a fact and every applied figure is in it;
+    otherwise the code's own sentence replaces it whole: `repli` then the value of each applied command or
+    reading. A refused or invalid command never gets a value sentence."""
     connues = {(float(a.valeur), _unite_normale(a.unite)) for a in appareils if _chiffree(a)}
-    remplace = bool(_mesures(message) - connues)
-    texte = repli if remplace else message
-    presentes = _mesures(texte)
-    ajouts = [_phrase(a) for a in appareils if a.resultat in APPLIQUEES and a.valeur is not None
-              and (remplace or (_chiffree(a) and (float(a.valeur), _unite_normale(a.unite)) not in presentes))]
-    return " ".join([texte.strip(), *ajouts]).strip()
+    attendues = {(float(a.valeur), _unite_normale(a.unite)) for a in appareils
+                 if a.resultat in APPLIQUEES and _chiffree(a)}
+    presentes = _mesures(message)
+    if not (presentes - connues) and attendues <= presentes:
+        return message.strip()
+    phrases = [_phrase(a) for a in appareils if a.resultat in APPLIQUEES and a.valeur is not None]
+    return " ".join([repli.strip(), *phrases]).strip()
 
 
 def statut_depuis_code(statut_graphe: str, appareils: list[Appareil], question: str | None) -> str:
@@ -206,7 +214,7 @@ def phrase_type(statut: str, appareils: list[Appareil]) -> str:
     if statut == "fait":
         return "C'est fait."
     if statut == "deja_fait":
-        return "C'est déjà le cas. " + " ".join(_phrase(a) for a in appareils)
+        return "C'est déjà le cas : " + " ".join(_phrase_deja_fait(a) for a in appareils)
     if statut == "hors_maison":
         return "Je ne m'occupe que de la maison."
     if statut == "info" and any(a.resultat == "lu" for a in appareils):

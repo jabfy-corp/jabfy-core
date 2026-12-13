@@ -20,9 +20,10 @@ def config_run(run_id: str) -> dict:
 
 
 def construire_graphe(modele, bus, contexte, checkpointer=None, *, journal=None,
-                      budget_appels: int = BUDGET_APPELS):
+                      budget_appels: int = BUDGET_APPELS, plan_actif: bool = True):
     lectures, commander = creer_outils(contexte)
-    noeuds = creer_noeuds(modele, modele.bind_tools([*lectures, commander]), bus, contexte, budget_appels)
+    noeuds = creer_noeuds(modele, modele.bind_tools([*lectures, commander]), bus, contexte, budget_appels,
+                           plan_actif)
 
     constructeur = StateGraph(MessagesState)
     constructeur.add_node("contexte", noeuds["contexte"])

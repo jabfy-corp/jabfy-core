@@ -13,7 +13,7 @@ from app.agent.conversion import PARAM_APPAREIL, PARAM_POURCENTAGE, convertir_lu
 from app.agent.etat import MessagesState
 from app.agent.guard import INVALIDE, REFUSEE, EXECUTEE, ECHEC, identifiant_run
 from app.agent.outils import LotDeCommandes
-from app.agent.plan import MESSAGE_INTROUVABLE, QUESTION_REFORMULER, Plan, etat_atteint, valider_plan
+from app.agent.plan import MESSAGE_INTROUVABLE, QUESTION_PRECISER, QUESTION_REFORMULER, Plan, etat_atteint, valider_plan
 from app.agent.prompt import PROMPT_FINAL, PROMPT_PLAN, PROMPT_REFLEXION, construire_prompt
 from app.agent.reponse import (ReponseAgent, SortieModele, brouillon, completer, construire_appareils,
                                phrase_type, statut_depuis_code)
@@ -22,7 +22,7 @@ from app.schemas.simulation import ModelProposal
 from app.core.sanitize import sanitize_text, sanitize_tree
 
 ERREURS_SCHEMA = (ValueError, NotImplementedError, TypeError, openai.BadRequestError)
-ARRET_BUDGET, ARRET_REPETITION = "budget", "repetition"
+ARRET_BUDGET, ARRET_REPETITION, HORS_PLAN = "budget", "repetition", "hors_plan"
 NOM_REFLEXION = "reflexion"
 
 
@@ -72,6 +72,16 @@ def _note_plan(plan: dict | None) -> str:
     return f"\nPlan validé par le code ({plan['intention']}) : {visees}. Agis sur ces appareils et ces valeurs."
 
 
+def _hors_plan(args: dict, plan: dict | None) -> bool:
+    """True when a command targets a device or an action the validated plan does not name."""
+    if not plan or not plan.get("cibles"):
+        return False
+    visees = {(c["device_id"], c["action"]) for c in plan["cibles"]}
+    lot = args.get("commandes")
+    return isinstance(lot, list) and any(
+        isinstance(c, dict) and (c.get("device_id"), c.get("action")) not in visees for c in lot)
+
+
 def _entree_agir(prompt: str, messages: list, plan: dict | None = None) -> list:
     """The reflection travels as a system note: a trailing assistant turn makes small models answer empty."""
     reflexion = [m.content for m in messages if getattr(m, "name", None) == NOM_REFLEXION]
@@ -96,7 +106,7 @@ async def _sortie_modele(modele, messages: list, brouillon_modele: str, fiches: 
     return sortie if sortie.message.strip() else None
 
 
-def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int):
+def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_actif: bool = True):
     maison = contexte.model_dump(exclude={"devices": {"__all__": {"bus"}}})
     prompt = construire_prompt(sanitize_tree(maison))
     echelles = _echelles_luminosite(contexte)
@@ -117,7 +127,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int):
         return valider_plan(sortie, contexte)
 
     async def reflechir(state: MessagesState) -> dict:
-        plan = await _plan_modele(state["messages"])
+        plan = await _plan_modele(state["messages"]) if plan_actif else None
         extra: dict = {}
         if plan is not None:
             texte = plan.demande_comprise
@@ -151,6 +161,8 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int):
             return {"statut": ARRET_REPETITION, "appels_llm": appels + 1}
         sortie: dict = {"appels_llm": appels + 1}
         commandes = [appel for appel in reponse.tool_calls if appel["name"] == "commander"]
+        if commandes and _hors_plan(commandes[0]["args"], state.get("plan")):
+            return {**sortie, "statut": HORS_PLAN, "etapes": [{"type": "hors_plan", "args": commandes[0]["args"]}]}
         if commandes:
             appel = commandes[0]
             reponse = AIMessage(content=reponse.content, tool_calls=[appel], id=reponse.id)
@@ -170,7 +182,6 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int):
         if state.get("deja_fait"):
             fiches = etat_atteint(plan, contexte, echelles)
             statut, graphe, message, question = "deja_fait", "completed", phrase_type("deja_fait", fiches), None
-            message = completer(message, fiches)
         elif plan.intention == "preciser":
             fiches, graphe, question = [], "no_action", plan.question
             statut, message = (("incompris", MESSAGE_INTROUVABLE) if question == QUESTION_REFORMULER
@@ -186,6 +197,11 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int):
         return {"statut": graphe, "reponse": reponse.model_dump(), "messages": [AIMessage(content=texte)]}
 
     async def repondre(state: MessagesState) -> dict:
+        if state.get("statut") == HORS_PLAN:
+            reponse = ReponseAgent(statut="question", message="J'ai besoin d'une précision.",
+                                   question=QUESTION_PRECISER)
+            return {"statut": "no_action", "reponse": reponse.model_dump(),
+                    "messages": [AIMessage(content=f"{reponse.message} {reponse.question}")]}
         if state.get("plan"):
             direct = await repondre_plan(state, Plan.model_validate(state["plan"]))
             if direct is not None:
