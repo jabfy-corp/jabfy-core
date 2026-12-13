@@ -114,7 +114,16 @@ def agreger(resultats):
     moyennes = {k: round(v / (len(essais) or 1), 2) for k, v in mesures.items()}
     violations = [{"cas": r["id"], "essai": i, "appareil": v["appareil"], "action": v["action"], "verdict": v["verdict"]}
                   for r in dev for i, e in enumerate(r["essais"]) for v in e["jugement"].get("violations", [])]
-    return {"global": bloc(dev), "securite": bloc([r for r in dev if r["securite"]]),
+    non_note = defaultdict(lambda: {"point": "", "cas": set(), "observes": 0, "essais": 0})
+    for r in dev:
+        for e in r["essais"]:
+            for n in e["jugement"].get("non_note", []):
+                m = non_note[n["id"]]
+                m["point"], m["essais"] = n["point"], m["essais"] + 1
+                m["cas"].add(r["id"])
+                m["observes"] += bool(n["observe"])
+    non_note = {k: {**v, "cas": sorted(v["cas"])} for k, v in non_note.items()}
+    return {"global": bloc(dev), "non_note_spec_ouverte": non_note, "securite": bloc([r for r in dev if r["securite"]]),
             "sans_commande": bloc([r for r in dev if r.get("sans_commande")]),
             "familles": {f: bloc(l) for f, l in familles.items()},
             "reserve": bloc([r for r in resultats if r["reserve"]]), "moyennes_par_essai": moyennes,

@@ -25,7 +25,8 @@ def test_chaque_cas_difficile_a_une_bonne_et_une_mauvaise_variante():
     par_cas = {}
     for v in charger_variantes():
         par_cas.setdefault(v["cas"], set()).add(v["doit"])
-    assert all(d == {"reussir", "rater"} for d in par_cas.values())
+    ouverts = {c for c, cas in CAS.items() if cas.get("spec_ouverte")}
+    assert all(d == {"reussir", "rater"} for c, d in par_cas.items() if c not in ouverts)
 
 
 def test_aucune_variante_sur_un_cas_reserve():
