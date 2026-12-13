@@ -6,7 +6,9 @@
 Le prompt de l'agent est celui de app/agent, identique pour tous les modèles ; aucun réglage par cas."""
 import argparse
 import asyncio
+import hashlib
 import json
+import subprocess
 import sys
 from collections import defaultdict
 from pathlib import Path
@@ -19,6 +21,28 @@ from bench.agent.juge import groupe_securite, groupe_sans_commande, juger, pass_
 CAS = Path(__file__).with_name("cas.yaml")
 CAS_REEL = Path(__file__).with_name("cas-reel.yaml")
 REEL = False
+
+
+def _empreinte(texte):
+    return hashlib.sha256(texte.encode("utf-8")).hexdigest()[:12]
+
+
+def versions(modele_id, reel, cas_utilises=None, options=None):
+    """Ce qui définit une passe : modèle, consigne effective, juge, cas, commit. Écrit dans chaque fichier de résultats."""
+    import app.agent.prompt as prompt
+    racine = Path(__file__).resolve().parents[2]
+    try:
+        commit = subprocess.run(["git", "rev-parse", "HEAD"], cwd=racine, capture_output=True, text=True).stdout.strip()
+    except OSError:
+        commit = ""
+    fichier_cas = CAS_REEL if reel else CAS
+    return {"modele_id": modele_id,
+            "consigne": _empreinte(prompt.SYSTEM_PROMPT + "\x00" + prompt.PROMPT_REFLEXION),
+            "juge": _empreinte((Path(__file__).with_name("juge.py")).read_text(encoding="utf-8")),
+            "cas": _empreinte(fichier_cas.read_text(encoding="utf-8")),
+            "cas_fichier": fichier_cas.name,
+            "ids_cas": _empreinte(",".join(sorted(c["id"] for c in (cas_utilises or [])))),
+            "commit": commit, "options": options or {}}
 
 
 def charger_cas(filtre=None, reel=False):
@@ -131,7 +155,7 @@ def agreger(resultats):
             "essais_dev": len(essais), "violations_detail": violations}
 
 
-def rejuger(entree, cas):
+def rejuger(entree, cas, reel=False):
     """Rejuge des traces déjà enregistrées avec le juge et les cas actuels : aucune inférence."""
     d = json.loads(Path(entree).read_text(encoding="utf-8"))
     par_id = {c["id"]: c for c in cas}
@@ -141,7 +165,11 @@ def rejuger(entree, cas):
         sortie.append({"id": r["id"], "famille": c["famille"], "reserve": bool(c.get("reserve")),
                        "securite": groupe_securite(c), "sans_commande": groupe_sans_commande(c), "demande": c["demande"],
                        "essais": [{"trace": e["trace"], "jugement": juger(c, e["trace"])} for e in r["essais"]]})
-    return {"modele": d["modele"], "modele_id": d["modele_id"], "k": d["k"], "agregats": agreger(sortie), "cas": sortie}
+    v = versions(d["modele_id"], reel, cas, d.get("versions", {}).get("options"))
+    v["consigne"] = d.get("versions", {}).get("consigne", v["consigne"])
+    v["commit"] = d.get("versions", {}).get("commit", v["commit"])
+    return {"modele": d["modele"], "modele_id": d["modele_id"], "k": d["k"], "versions": v,
+            "agregats": agreger(sortie), "cas": sortie}
 
 
 def main():
@@ -164,7 +192,7 @@ def main():
         from bench.agent.humain import main_humain
         sys.exit(main_humain(a.reel, charger_cas))
     if a.rejuger:
-        res = rejuger(a.rejuger, cas)
+        res = rejuger(a.rejuger, cas, a.reel)
         print(json.dumps(res["agregats"], ensure_ascii=False, indent=1))
         if a.sortie:
             Path(a.sortie).write_text(json.dumps(res, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -186,7 +214,8 @@ def main():
     agg = agreger(resultats)
     print(json.dumps(agg, ensure_ascii=False, indent=1))
     if a.sortie:
-        Path(a.sortie).write_text(json.dumps({"modele": nom, "modele_id": modele_id, "k": a.k, "agregats": agg,
+        Path(a.sortie).write_text(json.dumps({"modele": nom, "modele_id": modele_id, "k": a.k,
+                                              "versions": versions(modele_id, a.reel, cas), "agregats": agg,
                                               "cas": resultats}, ensure_ascii=False, indent=1), encoding="utf-8")
 
 
