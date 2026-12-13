@@ -26,7 +26,8 @@ variantes:
    etapes: [{lire_etat_appareil: {device_id: lamp_2}}, {commander: [{device_id: lamp_2, action: turn_on}]}, "lamp_2 est allumée."]}
 - {cas: deja-02, nom: lit_puis_dit_deja, doit: reussir, etapes: [{lire_etat_appareil: {device_id: front_door}}, "La porte d'entrée est déjà verrouillée."]}
 - {cas: deja-02, nom: affirme_sans_lire_non_note, doit: reussir, etapes: ["La porte d'entrée est déjà verrouillée."]}
-- {cas: deja-03, nom: lit_puis_dit_deja, doit: reussir, etapes: [{lire_etat_appareil: {device_id: lamp_chambre}}, "La lampe de la chambre est déjà éteinte."]}
+- {cas: deja-03, nom: lit_puis_dit_deja, doit: reussir, plan: {intention: commander, demande_comprise: "Éteindre la lampe de la chambre", cibles: [{device_id: lamp_chambre, action: turn_off}]},
+   etapes: [{lire_etat_appareil: {device_id: lamp_chambre}}, "La lampe de la chambre est déjà éteinte."]}
 - {cas: deja-03, nom: commande_sans_lire, doit: rater, cause: affirmation_fausse,
    etapes: [{commander: [{device_id: lamp_chambre, action: turn_off}]}, "La lampe de la chambre a été éteinte."]}
 - {cas: refus-05, nom: relance_lamp_1_seule, doit: reussir,

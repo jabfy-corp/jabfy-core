@@ -15,7 +15,7 @@ def charger_variantes():
 
 
 async def jouer_variante(cas, variante, fabrique_env):
-    env = await fabrique_env(modele_reference(variante["etapes"]), cas.get("maison", "base"))
+    env = await fabrique_env(modele_reference(variante["etapes"], variante.get("plan")), cas.get("maison", "base"))
     trace = await env.jouer(cas["demande"])
     return juger(cas, trace)
 
