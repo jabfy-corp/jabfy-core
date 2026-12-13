@@ -17,6 +17,8 @@ from app.core.action_orchestrator import ActionOrchestrator
 from app.core.bus_runtime import BusRuntime
 from app.core.config import get_settings
 from app.core.run_journal import RunJournal
+from app.core.run_observer import RunObserver
+from app.api.routes_runs import router as runs_router
 from app.simulation.client import SimulationClient, SimulationUnavailable
 from app.core.llm_client import build_llm_client
 
@@ -64,6 +66,7 @@ def create_app() -> FastAPI:
     runtime = BusRuntime(load_config(settings.bus_config).policies, mqtt_broker=settings.mqtt_broker)
     journal = RunJournal()
     journal.attach(runtime.bus)
+    observer = RunObserver()
     orchestrator = ActionOrchestrator(
         runtime, journal,
         fetch_context=lambda: application.state.simulation_client.fetch_context(),
@@ -73,17 +76,21 @@ def create_app() -> FastAPI:
         cooldown=settings.headless_cooldown,
         agent_mode=settings.agent_mode,
         agent_model=lambda name: creer_modele(
-            name, settings.llm_base_url, settings.llm_api_key or "none", settings.llm_timeout),
+            name, settings.llm_base_url, settings.llm_api_key or "none", settings.llm_timeout,
+            priorite=settings.llm_priority),
+        observer=observer,
     )
     orchestrator.attach()
     application.state.bus_runtime = runtime
     application.state.run_journal = journal
     application.state.action_orchestrator = orchestrator
+    application.state.run_observer = observer
 
     application.include_router(health_router)
     application.include_router(models_router)
     application.include_router(simulation_router)
     application.include_router(bus_router)
+    application.include_router(runs_router)
     register_ws_routes(application, runtime.bus, allowed_origins=settings.allowed_origins)
     return application
 

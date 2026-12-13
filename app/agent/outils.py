@@ -1,6 +1,7 @@
 """Tools the model can call. Reads return sanitized inventory data; commander only declares a batch,
 the guard subgraph is what publishes it."""
 import json
+from datetime import datetime
 from typing import Any
 
 from langchain_core.tools import StructuredTool, tool
@@ -14,9 +15,19 @@ MODELE_DEFAUT = "qwen2.5:1.5b"
 OLLAMA_URL = "http://127.0.0.1:11434/v1"
 
 
+def priorite_du_moment(consigne: str, heure: int | None = None) -> str:
+    """AgentOS queue priority: "auto" is fond by day (7h-22h) and idle by night, anything else is used as given."""
+    if consigne != "auto":
+        return consigne
+    heure = datetime.now().hour if heure is None else heure
+    return "fond" if 7 <= heure < 22 else "idle"
+
+
 def creer_modele(modele: str = MODELE_DEFAUT, base_url: str = OLLAMA_URL, api_key: str = "ollama",
-                 timeout: float | None = None):
-    return ChatOpenAI(model=modele, base_url=base_url, api_key=api_key, temperature=0, timeout=timeout)
+                 timeout: float | None = None, priorite: str = ""):
+    en_tetes = {"X-Task-Priority": priorite_du_moment(priorite)} if priorite else None
+    return ChatOpenAI(model=modele, base_url=base_url, api_key=api_key, temperature=0, timeout=timeout,
+                      default_headers=en_tetes)
 
 
 class Commande(BaseModel):

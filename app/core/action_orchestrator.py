@@ -24,6 +24,7 @@ from app.core.bus_runtime import BusRuntime
 from app.core.errors import LLMClientError
 from app.core.llm_client import LLMClient
 from app.core.run_journal import RunJournal
+from app.core.run_observer import RunObserver
 from app.core.sanitize import MAX_MESSAGE_LENGTH, sanitize_text, sanitize_tree
 from app.schemas.simulation import ProposalRequest, SimulationContext
 from app.simulation.client import SimulationUnavailable
@@ -57,7 +58,9 @@ class ActionOrchestrator:
         clock: Callable[[], float] = time.monotonic,
         agent_mode: str = "oneshot",
         agent_model: Callable[[str], object] | None = None,
+        observer: RunObserver | None = None,
     ) -> None:
+        self._observer = observer
         self._agent_mode = agent_mode
         self._agent_model = agent_model
         self._checkpointer = InMemorySaver()
@@ -103,6 +106,7 @@ class ActionOrchestrator:
         if message.message_type == MessageType.USER_SITUATION.value:
             model, prompt = message.raw.get("model"), message.raw.get("prompt")
             self._journal.create(message.message_id, source="prompt", model=model, request=prompt)
+            self._observe(message.message_id, "en_file", model=model, prompt=prompt)
             self._enqueue(Job(message.message_id, model, prompt))
         elif message.entity is not None and message.entity.domain == SENSOR_DOMAIN:
             self._on_sensor(message)
@@ -142,6 +146,7 @@ class ActionOrchestrator:
             except Exception:
                 logger.exception("run %s crashed", job.run_id)
                 self._journal.update(job.run_id, status="failed", error="Internal error.")
+                self._observe(job.run_id, "fin", statut="failed", erreur="Internal error.")
 
     async def _run(self, job: Job) -> None:
         self._journal.update(job.run_id, status="planning")
@@ -211,20 +216,47 @@ class ActionOrchestrator:
         graph = construire_graphe(self._agent_model(job.model), self.bus, context, self._checkpointer,
                                   journal=self._journal)
         self._journal.update(job.run_id, status="running")
+        config = config_run(job.run_id)
+        self._observe(job.run_id, "debut", model=job.model)
         try:
-            state = await graph.ainvoke(
+            async for namespace, mode, payload in graph.astream(
                 {"messages": [HumanMessage(sanitize_text(job.message, MAX_MESSAGE_LENGTH, multiline=True))]},
-                config_run(job.run_id),
-            )
+                config, stream_mode=["tasks", "updates"], subgraphs=True,
+            ):
+                self._observe_stream(job.run_id, namespace, mode, payload)
+            state = (await graph.aget_state(config)).values
         except OpenAIError:
             self._journal.update(job.run_id, status="failed", error="The model backend is unavailable.")
+            self._observe(job.run_id, "fin", statut="failed", erreur="The model backend is unavailable.")
             return
         status = state["statut"]
+        self._observe(job.run_id, "fin", statut=status, appels_llm=state.get("appels_llm"),
+                      plan=state.get("plan"), lot=state.get("lot"), verdicts=state.get("verdicts"),
+                      etapes=state.get("etapes"), reponse=state.get("reponse"),
+                      message_final=state["messages"][-1].content if state.get("messages") else None)
         if status == "stopped":
             self._journal.update(job.run_id, status="failed", error=state["messages"][-1].content)
         else:
             self._journal.update(job.run_id, status=status,
                                  reponse=state.get("reponse"))
+
+    def _observe(self, run_id: str, kind: str, **data) -> None:
+        if self._observer is not None:
+            self._observer.emit(run_id, kind, **data)
+
+    def _observe_stream(self, run_id: str, namespace: tuple, mode: str, payload: dict) -> None:
+        if self._observer is None:
+            return
+        chemin = [part.split(":")[0] for part in namespace]
+        if mode == "tasks":
+            if "result" in payload or "error" in payload:
+                self._observe(run_id, "tache_fin", noeud=payload["name"], tache=payload["id"], chemin=chemin,
+                              erreur=payload.get("error"))
+            else:
+                self._observe(run_id, "tache_debut", noeud=payload["name"], tache=payload["id"], chemin=chemin)
+        else:
+            for noeud, maj in payload.items():
+                self._observe(run_id, "maj", noeud=noeud, chemin=chemin, maj=maj)
 
     def _publish_reasoning(self, job: Job, explanation: str, count: int) -> None:
         self.bus.publish(new_message(
