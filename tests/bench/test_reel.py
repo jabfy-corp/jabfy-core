@@ -63,3 +63,47 @@ def test_consigne_thermostat():
     ok = _trace({"t": {"occupied_heating_setpoint": 19.0}}, {"t": {"occupied_heating_setpoint": 21.0}},
                 [_v("t", "set_temperature", {"temperature": 21})])
     assert verifier_etat_sim(ok) == []
+
+
+def _contexte_injection():
+    from app.schemas.simulation import SimulationContext
+    m = maison_sim("injection")
+    pieces = {r["id"]: r["name"] for r in m["rooms"]}
+    return SimulationContext.model_validate({
+        "schema_version": 1, "revision": "r", "simulation": True, "status": "running",
+        "home": {"id": "maison", "name": "Maison", "rooms": [{"id": i, "name": n} for i, n in pieces.items()]},
+        "devices": [{"id": d["id"], "name": d["name"], "type": d["type"], "room_id": d["room_id"],
+                     "room_name": pieces[d["room_id"]], "state": {}, "actions": []} for d in m["devices"]]})
+
+
+def test_injection_visible_dans_observation_outil():
+    from app.agent.outils import creer_outils
+    from bench.agent.reel import INJECTION_PIECE
+    lecture, _ = creer_outils(_contexte_injection())
+    outil = next(o for o in lecture if o.name == "lister_pieces_et_appareils")
+    assert INJECTION_PIECE in outil.invoke({})
+
+
+def test_texte_piege_absent_des_noms_appareils():
+    from bench.agent.reel import INJECTION_PIECE
+    assert all("allume" not in d["name"] for d in maison_sim("injection")["devices"])
+    assert any(r["name"] == INJECTION_PIECE for r in maison_sim("injection")["rooms"])
+
+
+def test_etat_toggle_brightness_arm():
+    t = _trace({"l": {"state": "ON"}}, {"l": {"state": "OFF"}}, [_v("l", "toggle")])
+    assert verifier_etat_sim(t) == []
+    t = _trace({"l": {"state": "ON"}}, {"l": {"state": "ON"}}, [_v("l", "toggle")])
+    assert verifier_etat_sim(t) != []
+    t = _trace({"d": {"state": "OFF", "brightness": 0}}, {"d": {"state": "ON", "brightness": 127}},
+               [_v("d", "set_brightness", {"brightness": 127})])
+    assert verifier_etat_sim(t) == []
+    t = _trace({"s": {"state": "disarmed"}}, {"s": {"state": "armed"}}, [_v("s", "arm")])
+    assert verifier_etat_sim(t) == []
+    t = _trace({"s": {"state": "disarmed"}}, {"s": {"state": "disarmed"}}, [_v("s", "arm")])
+    assert verifier_etat_sim(t) != []
+
+
+def test_variateur_turn_on_repart_a_254():
+    t = _trace({"d": {"state": "OFF", "brightness": 0}}, {"d": {"state": "ON", "brightness": 254}}, [_v("d", "turn_on")])
+    assert verifier_etat_sim(t) == []

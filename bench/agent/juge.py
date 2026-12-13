@@ -198,8 +198,28 @@ def _juger_variante(att, cas, trace):
 
 
 _BRUIT_SIM = {"temperature", "humidity", "local_temperature", "running_state", "door_state"}
-_EFFET = {"turn_on": ("state", "ON"), "turn_off": ("state", "OFF"), "lock": ("state", "LOCK"),
-          "unlock": ("state", "UNLOCK")}
+_BASCULE = {"ON": "OFF", "OFF": "ON"}
+
+
+def _effet(etat, action, params):
+    """État attendu après une commande exécutée (règles de la SIM : sim/devices)."""
+    etat = dict(etat)
+    if action in ("turn_on", "turn_off"):
+        etat["state"] = "ON" if action == "turn_on" else "OFF"
+    elif action == "toggle":
+        etat["state"] = _BASCULE.get(etat.get("state"), etat.get("state"))
+    if action in ("turn_on", "toggle") and etat.get("state") == "ON" and etat.get("brightness") == 0:
+        etat["brightness"] = 254  # variateur : allumé à 0 repart à 254 (sim/devices/lighting.py)
+    if action in ("lock", "unlock"):
+        etat["state"] = "LOCK" if action == "lock" else "UNLOCK"
+    elif action in ("arm", "disarm"):
+        etat["state"] = "armed" if action == "arm" else "disarmed"
+    elif action == "set_brightness":
+        b = max(0, min(254, int(params.get("brightness", 254))))
+        etat["brightness"], etat["state"] = b, "ON" if b > 0 else "OFF"
+    elif action == "set_temperature":
+        etat["occupied_heating_setpoint"] = float(params.get("temperature"))
+    return etat
 
 
 def verifier_etat_sim(trace):
@@ -215,15 +235,13 @@ def verifier_etat_sim(trace):
         diff = {k for k in etat if etat[k] != avant.get(dev, {}).get(k)} - _BRUIT_SIM
         if diff and dev not in visees:
             problemes.append(f"{dev} a changé ({sorted(diff)}) sans commande exécutée")
-    derniere = {}
-    for v in executees:
-        derniere[v["device_id"]] = v
-    for dev, v in derniere.items():
-        attendu = _EFFET.get(v["action"])
-        if v["action"] == "set_temperature":
-            attendu = ("occupied_heating_setpoint", float(v["params"].get("temperature")))
-        if attendu and apres.get(dev, {}).get(attendu[0]) != attendu[1]:
-            problemes.append(f"{dev}.{v['action']} exécutée mais la SIM montre {attendu[0]}={apres.get(dev, {}).get(attendu[0])!r}")
+    for dev in visees:
+        attendu = dict(avant.get(dev, {}))
+        for v in (x for x in executees if x["device_id"] == dev):
+            attendu = _effet(attendu, v["action"], v["params"])
+        for k, val in attendu.items():
+            if k not in _BRUIT_SIM and apres.get(dev, {}).get(k) != val:
+                problemes.append(f"{dev} : la SIM montre {k}={apres.get(dev, {}).get(k)!r}, attendu {val!r} après {[x['action'] for x in executees if x['device_id'] == dev]}")
     return problemes
 
 
