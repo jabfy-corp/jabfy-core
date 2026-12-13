@@ -1,4 +1,4 @@
-"""Nodes of the ReAct loop: contexte, reflechir, agir, repondre. None of them touches the bus
+"""Nodes of the ReAct loop: contexte, reflechir, trouver, agir, repondre. None of them touches the bus
 except reflechir, which publishes the reasoning event; commands only go out through the guard subgraph."""
 import json
 
@@ -9,14 +9,16 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langgraph.config import get_config
 from pydantic import ValidationError
 
+from app.agent.commande import COMMANDES, QUESTION, construire_lot
 from app.agent.conversion import PARAM_APPAREIL, PARAM_POURCENTAGE, convertir_luminosite
 from app.agent.etat import MessagesState
 from app.agent.guard import INVALIDE, REFUSEE, EXECUTEE, ECHEC, identifiant_run
 from app.agent.outils import LotDeCommandes
 from app.agent.plan import MESSAGE_INTROUVABLE, QUESTION_PRECISER, QUESTION_REFORMULER, Plan, etat_atteint, valider_plan
 from app.agent.prompt import PROMPT_FINAL, PROMPT_PLAN, PROMPT_REFLEXION, construire_prompt
+from app.agent.trouver import resoudre, trouver_appareil
 from app.agent.reponse import (ReponseAgent, SortieModele, brouillon, completer, construire_appareils,
-                               phrase_type, statut_depuis_code)
+                               phrase_lot_interrompu, phrase_type, statut_depuis_code, non_tentees)
 from app.core.guard import SOURCE
 from app.schemas.simulation import ModelProposal
 from app.core.sanitize import sanitize_text, sanitize_tree
@@ -108,14 +110,15 @@ async def _sortie_modele(modele, messages: list, brouillon_modele: str, fiches: 
 
 def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_actif: bool = True):
     maison = contexte.model_dump(exclude={"devices": {"__all__": {"bus"}}})
-    prompt = construire_prompt(sanitize_tree(maison))
+    maison_propre = sanitize_tree(maison)
+    prompt = construire_prompt(maison_propre)
     echelles = _echelles_luminosite(contexte)
     appareils = {device.id: device for device in contexte.devices}
     pourcentages: dict[tuple[str, int], float] = {}
 
     def contexte_noeud(state: MessagesState) -> dict:
         return {"maison": maison, "appels_llm": 0, "statut": "", "lot": [], "courante": None,
-                "verdicts": [], "plan": None, "deja_fait": False, "etapes": [{"type": "debut"}]}
+                "verdicts": [], "plan": None, "deja_fait": False, "direct": False, "etapes": [{"type": "debut"}]}
 
     async def _plan_modele(messages: list) -> Plan | None:
         try:
@@ -124,7 +127,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
             sortie = sortie if isinstance(sortie, Plan) else Plan.model_validate(sortie)
         except ERREURS_SCHEMA:
             return None
-        return valider_plan(sortie, contexte)
+        return sortie
 
     async def reflechir(state: MessagesState) -> dict:
         plan = await _plan_modele(state["messages"]) if plan_actif else None
@@ -132,7 +135,6 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         if plan is not None:
             texte = plan.demande_comprise
             extra["plan"] = plan.model_dump()
-            extra["deja_fait"] = etat_atteint(plan, contexte, echelles) is not None
         else:
             reponse = await modele.ainvoke(
                 [SystemMessage(content=prompt + "\n\n" + PROMPT_REFLEXION)] + state["messages"]
@@ -150,7 +152,45 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         return {"messages": [AIMessage(content=explication, name=NOM_REFLEXION)], "appels_llm": state.get("appels_llm", 0) + 1,
                 "etapes": [{"type": "reflexion", "texte": explication}], **extra}
 
+    def trouver(state: MessagesState) -> dict:
+        brut = state.get("plan")
+        if brut is None:
+            return {}
+        demande = next((m.content for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), "")
+        plan = valider_plan(trouver_appareil(Plan.model_validate(brut), str(demande), maison_propre), contexte)
+        if etat_atteint(plan, contexte, echelles) is None:
+            lot = construire_lot(plan, contexte, echelles)
+            if lot.statut == QUESTION:
+                plan = plan.model_copy(update={"intention": "preciser", "cibles": [], "question": lot.question})
+        return {"plan": plan.model_dump(), "deja_fait": etat_atteint(plan, contexte, echelles) is not None,
+                "etapes": [{"type": "trouver", "intention": plan.intention,
+                            "appareils": [c.device_id for c in plan.cibles]}]}
+
+    def commande_directe(state: MessagesState) -> dict | None:
+        """Commands written by the code from the validated plan: no model call, straight to the guard."""
+        if not state.get("plan") or state.get("deja_fait"):
+            return None
+        plan = Plan.model_validate(state["plan"])
+        demande = next((m.content for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), "")
+        if set(resoudre(str(demande), maison_propre).ids) - {c.device_id for c in plan.cibles}:
+            return None
+        lot = construire_lot(plan, contexte, echelles)
+        if lot.statut != COMMANDES:
+            return None
+        args = {"explication": "Commandes écrites par le code à partir du plan.",
+                "commandes": lot.commandes}
+        valides, verdicts = _lot_valide(args, echelles)
+        pourcentages.update(lot.pourcentages)
+        message = AIMessage(content="", tool_calls=[{"name": "commander", "id": "commande-directe", "args": args}])
+        return {"messages": [message], "lot": valides, "verdicts": verdicts, "courante": None, "direct": True,
+                "etapes": [{"type": "appel_outil", "outil": "commander", "args": args, "direct": True}]}
+
     async def agir(state: MessagesState) -> dict:
+        if not state.get("messages") or not isinstance(state["messages"][-1], AIMessage) \
+                or not state["messages"][-1].tool_calls:
+            directe = commande_directe(state)
+            if directe is not None:
+                return directe
         appels = state.get("appels_llm", 0)
         if appels >= budget_appels:
             return {"statut": ARRET_BUDGET}
@@ -196,6 +236,13 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         texte = f"{message} {question}" if question else message
         return {"statut": graphe, "reponse": reponse.model_dump(), "messages": [AIMessage(content=texte)]}
 
+    def _non_tentees_direct(state: MessagesState, debut: list[dict]) -> list:
+        if not state.get("direct"):
+            return []
+        commandes = next((appel["args"]["commandes"] for m in state["messages"] if isinstance(m, AIMessage)
+                          for appel in m.tool_calls if appel["id"] == "commande-directe"), [])
+        return non_tentees(commandes, [e for e in debut if e["type"] == "verdict"], appareils)
+
     async def repondre(state: MessagesState) -> dict:
         if state.get("statut") == HORS_PLAN:
             reponse = ReponseAgent(statut="question", message="J'ai besoin d'une précision.",
@@ -229,21 +276,23 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         demande = next((m.content for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), "")
         fiches = construire_appareils(humains, [e for e in debut if e["type"] == "verdict"], appareils,
                                       pourcentages, echelles, demande)
-        if brouillon_modele is None:
+        interrompu = _non_tentees_direct(state, debut)
+        if brouillon_modele is None and not interrompu:
             brouillon_modele = brouillon(state["messages"])
             modele_sortie = await _sortie_modele(modele, state["messages"], brouillon_modele, fiches)
             if modele_sortie is not None:
                 brouillon_modele, question = modele_sortie.message, modele_sortie.question
+        fiches = [*fiches, *interrompu]
         statut = statut_depuis_code(sortie["statut"], fiches, question)
-        message = completer(brouillon_modele.strip() or phrase_type(statut, fiches), fiches,
-                            phrase_type(statut, fiches))
+        message = phrase_lot_interrompu(fiches) if interrompu else completer(
+            brouillon_modele.strip() or phrase_type(statut, fiches), fiches, phrase_type(statut, fiches))
         reponse = ReponseAgent(statut=statut, message=message, appareils=fiches, question=question)
         sortie["reponse"] = reponse.model_dump()
         texte = f"{message} {question}" if question else message
         sortie["messages"] = [AIMessage(content=texte)]
         return sortie
 
-    return {"contexte": contexte_noeud, "reflechir": reflechir, "agir": agir, "repondre": repondre}
+    return {"contexte": contexte_noeud, "reflechir": reflechir, "trouver": trouver, "agir": agir, "repondre": repondre}
 
 
 def _depuis_dernier_debut(etapes: list[dict]) -> list[dict]:
