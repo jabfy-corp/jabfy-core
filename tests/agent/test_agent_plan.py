@@ -40,13 +40,15 @@ def maison_dimmer_allume():
     })
 
 
-def lancer(monkeypatch, plan, reponses=(), sortie=None, maison=None, brouillon_reflexion=False):
+def lancer(monkeypatch, plan, reponses=(), sortie=None, maison=None, brouillon_reflexion=False, demande=None):
     if maison:
         monkeypatch.setattr(test_agent_react, "home", maison)
     monkeypatch.setattr(test_agent_react, "ScriptedModel", lambda **kw: ModelePlan(plan=plan, sortie=sortie, **kw))
     run = Run([])
     run.model.responses = ([AIMessage(content="Je réfléchis.")] if brouillon_reflexion else []) + list(reponses)
-    return run, run.ask()
+    if demande is None:
+        demande = ", ".join(c.device_id for c in getattr(plan, "cibles", [])) or "go"
+    return run, run.ask(demande)
 
 
 def plan(intention, cibles=(), question=None, comprise="Demande comprise."):
@@ -199,7 +201,7 @@ def test_les_cibles_du_plan_sont_dans_la_note_de_agir(monkeypatch):
                                                   sortie=None, **kw))
     run = Run([])
     run.model.responses = [commander(("lamp_1", "turn_on")), AIMessage(content="Fait.")]
-    run.ask()
+    run.ask("lamp_1")
     systeme = "\n".join(str(m.content) for m in ENTREES[0] if m.type == "system")
     assert "lamp_1 turn_on" in systeme and "Plan validé" in systeme
 

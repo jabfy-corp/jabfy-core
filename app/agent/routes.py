@@ -15,7 +15,7 @@ def apres_agir(state: MessagesState) -> Literal["maison", "guard", "repondre"]:
     return "maison"
 
 
-def apres_reflechir(state: MessagesState) -> Literal["agir", "repondre"]:
+def apres_trouver(state: MessagesState) -> Literal["agir", "repondre"]:
     plan = state.get("plan")
     if state.get("deja_fait") or (plan and plan["intention"] in ("preciser", "hors_maison")):
         return "repondre"

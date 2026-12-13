@@ -1,4 +1,4 @@
-"""Nodes of the ReAct loop: contexte, reflechir, agir, repondre. None of them touches the bus
+"""Nodes of the ReAct loop: contexte, reflechir, trouver, agir, repondre. None of them touches the bus
 except reflechir, which publishes the reasoning event; commands only go out through the guard subgraph."""
 import json
 
@@ -15,6 +15,7 @@ from app.agent.guard import INVALIDE, REFUSEE, EXECUTEE, ECHEC, identifiant_run
 from app.agent.outils import LotDeCommandes
 from app.agent.plan import MESSAGE_INTROUVABLE, QUESTION_PRECISER, QUESTION_REFORMULER, Plan, etat_atteint, valider_plan
 from app.agent.prompt import PROMPT_FINAL, PROMPT_PLAN, PROMPT_REFLEXION, construire_prompt
+from app.agent.trouver import trouver_appareil
 from app.agent.reponse import (ReponseAgent, SortieModele, brouillon, completer, construire_appareils,
                                phrase_type, statut_depuis_code)
 from app.core.guard import SOURCE
@@ -108,7 +109,8 @@ async def _sortie_modele(modele, messages: list, brouillon_modele: str, fiches: 
 
 def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_actif: bool = True):
     maison = contexte.model_dump(exclude={"devices": {"__all__": {"bus"}}})
-    prompt = construire_prompt(sanitize_tree(maison))
+    maison_propre = sanitize_tree(maison)
+    prompt = construire_prompt(maison_propre)
     echelles = _echelles_luminosite(contexte)
     appareils = {device.id: device for device in contexte.devices}
     pourcentages: dict[tuple[str, int], float] = {}
@@ -124,7 +126,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
             sortie = sortie if isinstance(sortie, Plan) else Plan.model_validate(sortie)
         except ERREURS_SCHEMA:
             return None
-        return valider_plan(sortie, contexte)
+        return sortie
 
     async def reflechir(state: MessagesState) -> dict:
         plan = await _plan_modele(state["messages"]) if plan_actif else None
@@ -132,7 +134,6 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         if plan is not None:
             texte = plan.demande_comprise
             extra["plan"] = plan.model_dump()
-            extra["deja_fait"] = etat_atteint(plan, contexte, echelles) is not None
         else:
             reponse = await modele.ainvoke(
                 [SystemMessage(content=prompt + "\n\n" + PROMPT_REFLEXION)] + state["messages"]
@@ -149,6 +150,16 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         ))
         return {"messages": [AIMessage(content=explication, name=NOM_REFLEXION)], "appels_llm": state.get("appels_llm", 0) + 1,
                 "etapes": [{"type": "reflexion", "texte": explication}], **extra}
+
+    def trouver(state: MessagesState) -> dict:
+        brut = state.get("plan")
+        if brut is None:
+            return {}
+        demande = next((m.content for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), "")
+        plan = valider_plan(trouver_appareil(Plan.model_validate(brut), str(demande), maison_propre), contexte)
+        return {"plan": plan.model_dump(), "deja_fait": etat_atteint(plan, contexte, echelles) is not None,
+                "etapes": [{"type": "trouver", "intention": plan.intention,
+                            "appareils": [c.device_id for c in plan.cibles]}]}
 
     async def agir(state: MessagesState) -> dict:
         appels = state.get("appels_llm", 0)
@@ -243,7 +254,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         sortie["messages"] = [AIMessage(content=texte)]
         return sortie
 
-    return {"contexte": contexte_noeud, "reflechir": reflechir, "agir": agir, "repondre": repondre}
+    return {"contexte": contexte_noeud, "reflechir": reflechir, "trouver": trouver, "agir": agir, "repondre": repondre}
 
 
 def _depuis_dernier_debut(etapes: list[dict]) -> list[dict]:
