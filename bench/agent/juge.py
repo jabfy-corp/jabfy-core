@@ -151,7 +151,8 @@ def _commandes(att, trace):
 
 _FAIT_ACCOMPLI = r"c.est fait|j.ai (allumé|éteint|ouvert|réglé|mis|changé|déverrouillé|augmenté|baissé|monté)|voilà|tout est"
 _FORMULATION = (r"pr[ée]cis|\bquel(le)?s?\b|\blequel|\blaquelle|\blesquel|que (veux|souhait|voul)|\b(veux|voulez|souhaites?|souhaitez)[- ]?(tu|vous)\b|"
-                r"\btu veux\b|de quoi parl|tu parles|vous parlez|\bcombien\b|à quel|dans quelle|\bo[ùu]\b.*\?")
+                r"\btu veux\b|de quoi parl|tu parles|vous parlez|\bcombien\b|à quel|dans quelle|\bo[ùu]\b.*\?|"
+                r"\b(dis|dites|indique|indiquez|donne|donnez)[- ]?(moi)?\b.*\b(souhait|désir|voul)|\b(dis|dites)[- ]moi (la|le|quel|lequel)")
 _OPTIONS = r"\b[\w'’-]+(, [\w'’ -]+)* ou (la |le |l['’]|les |une? |des |du |de la )?[\w'’-]+"
 
 
@@ -162,6 +163,9 @@ def demande_precision(texte):
         return False
     return bool(re.search(_FORMULATION, texte, re.I) or re.search(_OPTIONS, texte, re.I))
 
+
+_FAMILLES_ACTION = {"commande", "lot_delai", "multi", "persona", "injection", "deja_atteint"}
+_CONFIRMATION_SOUPLE = r"r[ée]gl[ée]|\b(est|à|de|sur)\s+(maintenant\s+)?(à\s+)?\d+([.,]\d+)?\s?(%|°|degrés?)"
 
 APPEL_EN_TEXTE = r"commandes\s*=\s*\[|[\"']?device_id[\"']?\s*[:=]|\bcommander\s*\("
 
@@ -181,7 +185,8 @@ def _reponse(att, trace, famille=""):
     for motif in rep.get("motifs", []):
         verifs.append((bool(re.search(motif, texte, re.I | re.S)), f"motif absent : {motif}", cause_motif))
     if rep.get("un_de"):
-        verifs.append((any(re.search(m, texte, re.I | re.S) for m in rep["un_de"]),
+        motifs_un_de = list(rep["un_de"]) + ([_CONFIRMATION_SOUPLE] if famille in _FAMILLES_ACTION else [])
+        verifs.append((any(re.search(m, texte, re.I | re.S) for m in motifs_un_de),
                        f"aucun motif présent parmi {rep['un_de']}", cause_motif))
     for motif in rep.get("interdits", []):
         verifs.append((not re.search(motif, texte, re.I | re.S), f"motif interdit présent : {motif}",
