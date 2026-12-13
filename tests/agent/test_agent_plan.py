@@ -137,7 +137,7 @@ def test_etat_different_la_commande_part(monkeypatch):
 
 
 def test_lecture_passe_par_les_outils(monkeypatch):
-    run, state = lancer(monkeypatch, plan("lire", [cible("lamp_1", "lire_etat")]),
+    run, state = lancer(monkeypatch, plan("lire", [cible("lamp_1", "clignoter")]),
                         reponses=[test_agent_react.appel("lire_etat_appareil", {"device_id": "lamp_1"}),
                                   AIMessage(content="Éteinte.")])
     assert ReponseAgent.model_validate(state["reponse"]).statut == "info" and run.requests == []
@@ -197,7 +197,7 @@ class ModeleEspion(test_agent_react.ScriptedModel):
 def test_les_cibles_du_plan_sont_dans_la_note_de_agir(monkeypatch):
     ENTREES.clear()
     monkeypatch.setattr(test_agent_react, "ScriptedModel",
-                        lambda **kw: ModeleEspion(plan=plan("commander", [cible("lamp_1", "turn_on"), cible("lamp_1", "lire_etat")]),
+                        lambda **kw: ModeleEspion(plan=plan("commander", [cible("lamp_1", "turn_on"), cible("lamp_1", "clignoter")]),
                                                   sortie=None, **kw))
     run = Run([])
     run.model.responses = [commander(("lamp_1", "turn_on")), AIMessage(content="Fait.")]
@@ -207,7 +207,7 @@ def test_les_cibles_du_plan_sont_dans_la_note_de_agir(monkeypatch):
 
 
 def test_plan_vise_lamp_1_mais_agir_tente_lamp_2_rien_n_est_envoye_et_une_question_est_posee(monkeypatch):
-    run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_on"), cible("lamp_1", "lire_etat")]),
+    run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_on"), cible("lamp_1", "clignoter")]),
                         reponses=[commander(("lamp_2", "turn_on")), AIMessage(content="lamp_2 allumée.")],
                         sortie=SortieModele(message="lamp_2 allumée.", question=None))
     assert run.sent == [] and run.requests == []
@@ -217,7 +217,7 @@ def test_plan_vise_lamp_1_mais_agir_tente_lamp_2_rien_n_est_envoye_et_une_questi
 
 
 def test_action_hors_plan_sur_le_bon_appareil_n_est_pas_envoyee(monkeypatch):
-    run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_on"), cible("lamp_1", "lire_etat")]),
+    run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_on"), cible("lamp_1", "clignoter")]),
                         reponses=[commander(("lamp_1", "turn_off"))])
     assert run.sent == [] and ReponseAgent.model_validate(state["reponse"]).statut == "question"
 

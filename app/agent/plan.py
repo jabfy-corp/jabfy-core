@@ -5,12 +5,13 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 from app.agent.conversion import pourcentage_vers_echelle
-from app.agent.reponse import Appareil, _entree_etat
+from app.agent.reponse import Appareil, _entree_etat, _retenues
 
 QUESTION_PAR_DEFAUT = "Que souhaitez-vous faire exactement ?"
 QUESTION_REFORMULER = "Pouvez-vous reformuler ?"
 QUESTION_PRECISER = "Pouvez-vous préciser l'appareil et l'action souhaités ?"
 MESSAGE_INTROUVABLE = "Je ne trouve pas cet appareil."
+ACTION_LECTURE = "lire_etat"
 ETAT_VISE = {"turn_on": "ON", "turn_off": "OFF", "lock": "LOCKED", "unlock": "UNLOCKED"}
 
 
@@ -40,10 +41,39 @@ def valider_plan(plan: Plan, contexte) -> Plan:
         return plan.model_copy(update={"intention": "preciser", "cibles": [], "question": QUESTION_REFORMULER})
     if plan.intention == "hors_maison":
         return plan.model_copy(update={"cibles": [], "question": None})
-    cibles = [c.model_copy(update={"unite": "%" if c.action == "set_brightness" else c.unite
-                                   if c.valeur is not None else None}) for c in plan.cibles]
+    if plan.intention == "lire":
+        cibles = [c.model_copy(update={"action": ACTION_LECTURE, "valeur": None, "unite": None}) for c in plan.cibles]
+    else:
+        cibles = [c.model_copy(update={"unite": "%" if c.action == "set_brightness" else c.unite
+                                       if c.valeur is not None else None}) for c in plan.cibles]
     question = plan.question or QUESTION_PAR_DEFAUT if plan.intention == "preciser" else plan.question
     return plan.model_copy(update={"cibles": cibles, "question": question})
+
+
+def cibles_lecture(plan: Plan) -> list[Cible]:
+    """Targets to read, never to command: every target of a « lire » plan, or those marked lire_etat."""
+    return [c for c in plan.cibles if plan.intention == "lire" or c.action == ACTION_LECTURE]
+
+
+def lecture_seule(plan: Plan) -> bool:
+    """A plan whose targets are all readings: the answer is the state read, no command."""
+    return plan.intention in ("commander", "lire") and bool(plan.cibles) \
+        and len(cibles_lecture(plan)) == len(plan.cibles)
+
+
+def lire_cibles(plan: Plan, contexte, echelles: dict[str, int], demande: str = "") -> list[Appareil]:
+    """Current state of each reading target, from the snapshot, limited to the quantities the request names."""
+    appareils = {d.id: d for d in contexte.devices}
+    retenues = _retenues(demande)
+    lectures = []
+    for cible in cibles_lecture(plan):
+        appareil = appareils.get(cible.device_id)
+        for cle, brut in (appareil.state.items() if appareil else ()):
+            if retenues is None or cle in retenues:
+                entree = _entree_etat(appareil, cle, brut, echelles)
+                if entree is not None:
+                    lectures.append(entree)
+    return lectures
 
 
 def etat_atteint(plan: Plan, contexte, echelles: dict[str, int]) -> list[Appareil] | None:

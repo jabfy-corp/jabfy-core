@@ -12,10 +12,10 @@ from app.agent.conversion import PARAM_APPAREIL
 
 LU = "lu"
 UNITES = {"temperature": "°C", "local_temperature": "°C", "occupied_heating_setpoint": "°C",
-          "humidity": "%", "battery": "%", "brightness": "%"}
+          "humidity": "%", "battery": "%", "brightness": "%", "illuminance": "lux"}
 GRANDEURS = {"temperature": "température", "local_temperature": "température",
              "occupied_heating_setpoint": "consigne", "humidity": "humidité", "battery": "batterie",
-             "brightness": "luminosité"}
+             "brightness": "luminosité", "illuminance": "luminosité ambiante"}
 ETATS = {"ON": "allumée", "OFF": "éteinte", "LOCKED": "verrouillée", "UNLOCKED": "déverrouillée",
          "OPEN": "ouverte", "CLOSED": "fermée"}
 STATUTS_CODE = {"completed": "fait", "partial": "refuse", "failed": "refuse", "no_action": "info",
@@ -84,7 +84,7 @@ def _entree_etat(appareil, cle: str, brut: Any, echelles: dict[str, int]) -> App
 
 MOTS_GRANDEURS = {"temperature": "temperature", "local_temperature": "temperature",
                   "occupied_heating_setpoint": "consigne", "humidity": "humidite", "battery": "batterie",
-                  "brightness": "luminosite"}
+                  "brightness": "luminosite", "illuminance": "luminosite"}
 MOTS_ETAT = ("etat", "allum", "etein", "ouv", "ferm", "verrouill", "lock")
 
 
@@ -153,12 +153,12 @@ def construire_appareils(messages: list, etapes: list[dict], appareils: dict, po
     return [*commandes, *_lectures(messages, appareils, echelles, demande)]
 
 
-MESURE = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(°\s*C|°|%|degrés?)", re.IGNORECASE)
+MESURE = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(°\s*C|°|%|degrés?|lux)", re.IGNORECASE)
 APPLIQUEES = ("executee", "lu")
 
 
 def _unite_normale(unite: str) -> str:
-    return "%" if unite == "%" else "°C"
+    return unite if unite in ("%", "lux") else "°C"
 
 
 def _mesures(texte: str) -> set[tuple[float, str]]:
@@ -236,6 +236,10 @@ def brouillon(messages: list) -> str:
         if isinstance(message, AIMessage) and not message.tool_calls and message.name != "reflexion":
             return message.content if isinstance(message.content, str) else str(message.content)
     return ""
+
+
+def phrase_lecture(appareils: list[Appareil]) -> str:
+    return " ".join(_phrase_deja_fait(a) for a in appareils) or "Je ne peux rien lire sur cet appareil."
 
 
 def phrase_type(statut: str, appareils: list[Appareil]) -> str:

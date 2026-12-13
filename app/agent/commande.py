@@ -4,6 +4,7 @@ from typing import NamedTuple
 
 from app.agent.inventaire import nom_court
 from app.agent.conversion import PARAM_APPAREIL, pourcentage_vers_echelle
+from app.agent.plan import cibles_lecture, lecture_seule
 
 COMMANDES, QUESTION, MODELE = "commandes", "question", "modele"
 
@@ -69,7 +70,11 @@ def construire_lot(plan, contexte, echelles: dict[str, int]) -> Lot:
     if plan.intention != "commander" or not plan.cibles:
         return Lot(MODELE, [], {})
     commandes, pourcentages = [], {}
+    if lecture_seule(plan):
+        return Lot(MODELE, [], {})
     for cible in plan.cibles:
+        if cible in cibles_lecture(plan):
+            continue
         appareil = appareils.get(cible.device_id)
         if appareil is None:
             return Lot(MODELE, [], {})

@@ -27,7 +27,7 @@ def maison():
     })
 
 
-def test_deux_commandes_un_refus_du_guard_deux_lectures_chainees(monkeypatch):
+def test_deux_commandes_un_refus_du_guard_une_lecture_par_le_code(monkeypatch):
     demande = "Allume lamp_1, déverrouille la porte, puis dis-moi la température du thermostat et l'état de lamp_1."
     modele_plan = plan("commander", [cible("lamp_1", "turn_on"), cible("front_door", "unlock"),
                                       cible("thermo", "lire_etat")])
@@ -35,18 +35,15 @@ def test_deux_commandes_un_refus_du_guard_deux_lectures_chainees(monkeypatch):
     monkeypatch.setattr(test_agent_react, "home", maison)
     monkeypatch.setattr(test_agent_react, "ScriptedModel", lambda **kw: ModelePlan(plan=modele_plan, sortie=sortie, **kw))
     run = Run([])
-    run.model.responses = [commander(("lamp_1", "turn_on"), ("front_door", "unlock")),
-                           appel("lire_etat_appareil", {"device_id": "thermo"}, "c2"),
-                           appel("lire_etat_appareil", {"device_id": "lamp_1"}, "c3"),
-                           AIMessage(content="brouillon libre")]
+    run.model.responses = [AIMessage(content="inutilisé : le code écrit les commandes et lit le thermostat")]
     state = run.ask(demande)
     reponse = ReponseAgent.model_validate(state["reponse"])
-    assert state["plan"]["intention"] == "commander" and state["appels_llm"] == 5
+    assert state["plan"]["intention"] == "commander" and state["appels_llm"] == 1
     assert run.sent == ["zigbee2mqtt/sim_maison_lamp_1/set"]
     assert reponse.statut == "refuse"
     resultats = [(a.device_id, a.action, a.resultat) for a in reponse.appareils]
     assert resultats == [("lamp_1", "turn_on", "executee"), ("front_door", "unlock", "refusee"),
-                         ("thermo", "lire_etat", "lu"), ("lamp_1", "lire_etat", "lu")]
+                         ("thermo", "lire_etat", "lu")]
     assert reponse.appareils[1].raison
     assert reponse.message == sortie.message
     assert not any(a.grandeur in ("humidité", "batterie") for a in reponse.appareils)

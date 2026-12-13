@@ -14,11 +14,11 @@ from app.agent.conversion import PARAM_APPAREIL, PARAM_POURCENTAGE, convertir_lu
 from app.agent.etat import MessagesState
 from app.agent.guard import INVALIDE, REFUSEE, EXECUTEE, ECHEC, identifiant_run
 from app.agent.outils import LotDeCommandes
-from app.agent.plan import MESSAGE_INTROUVABLE, QUESTION_PRECISER, QUESTION_REFORMULER, Plan, etat_atteint, valider_plan
+from app.agent.plan import MESSAGE_INTROUVABLE, QUESTION_PRECISER, QUESTION_REFORMULER, Plan, etat_atteint, lecture_seule, lire_cibles, valider_plan
 from app.agent.prompt import PROMPT_FINAL, PROMPT_PLAN, PROMPT_REFLEXION, construire_prompt
 from app.agent.trouver import resoudre, trouver_appareil
 from app.agent.reponse import (ReponseAgent, SortieModele, brouillon, completer, construire_appareils,
-                               phrase_lot_interrompu, phrase_type, statut_depuis_code, non_tentees)
+                               phrase_lecture, phrase_lot_interrompu, phrase_type, statut_depuis_code, non_tentees)
 from app.core.guard import SOURCE
 from app.schemas.simulation import ModelProposal
 from app.core.sanitize import sanitize_text, sanitize_tree
@@ -222,6 +222,10 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         if state.get("deja_fait"):
             fiches = etat_atteint(plan, contexte, echelles)
             statut, graphe, message, question = "deja_fait", "completed", phrase_type("deja_fait", fiches), None
+        elif lecture_seule(plan):
+            demande = next((m.content for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), "")
+            fiches = lire_cibles(plan, contexte, echelles, str(demande))
+            statut, graphe, message, question = "info", "no_action", phrase_lecture(fiches), None
         elif plan.intention == "preciser":
             fiches, graphe, question = [], "no_action", plan.question
             statut, message = (("incompris", MESSAGE_INTROUVABLE) if question == QUESTION_REFORMULER
@@ -283,6 +287,10 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
             if modele_sortie is not None:
                 brouillon_modele, question = modele_sortie.message, modele_sortie.question
         fiches = [*fiches, *interrompu]
+        plan_lu = Plan.model_validate(state["plan"]) if state.get("plan") else None
+        if plan_lu is not None:
+            deja = {f.device_id for f in fiches}
+            fiches += [f for f in lire_cibles(plan_lu, contexte, echelles, str(demande)) if f.device_id not in deja]
         statut = statut_depuis_code(sortie["statut"], fiches, question)
         message = phrase_lot_interrompu(fiches) if interrompu else completer(
             brouillon_modele.strip() or phrase_type(statut, fiches), fiches, phrase_type(statut, fiches))
