@@ -13,6 +13,8 @@ from jabfy_bus.core.types import RiskLevel
 from jabfy_bus.verification.policies import Policy as BusPolicy, PolicyDecision
 from jabfy_guard import Capability, Context, Device, Parameter, Policy, PolicySet, evaluate
 
+from app.devices.fiche import DOSSIER_FICHES, charger_fiches
+from app.devices.regles import regles_des_fiches
 from app.schemas.simulation import SimulationContext
 
 SOURCE = "core_orchestrator"
@@ -38,8 +40,9 @@ def _parameters(schema, definitions=None):
 
 
 class CoreGuard:
-    def __init__(self, policies: list[BusPolicy]) -> None:
+    def __init__(self, policies: list[BusPolicy], fiches_dir=DOSSIER_FICHES) -> None:
         self.bus_policies = policies
+        self.fiches_dir = fiches_dir
         self.home_id = ""
         self.devices: dict[str, Device] = {}
         self.targets: dict[str, tuple[str, str]] = {}
@@ -67,6 +70,7 @@ class CoreGuard:
                     max_per_minute=MAX_PER_MINUTE,
                     allow_sensitive_simulation=policy.max_risk.rank() >= RiskLevel.HIGH.rank(),
                 ))
+        rules += regles_des_fiches(charger_fiches(self.fiches_dir), context)
         self.home_id, self.devices, self.targets = context.home.id, devices, targets
         self.policies = PolicySet(version=f"core-{context.revision}", rules=rules)
 
