@@ -15,7 +15,7 @@ services:
     volumes: ["./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro"]
   core:
     build: ..
-    image: jabfy-live-core:agent-i
+    image: jabfy-live-core:agent-n
     restart: unless-stopped
     network_mode: host
     depends_on: [mosquitto]
