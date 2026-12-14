@@ -20,6 +20,12 @@ PROMPT_FINAL = (
     "Si la demande est ambiguë, mets une question courte dans question, sinon null."
 )
 
+PROMPT_PARAMETRES = (
+    "Pour chaque cible, propose les valeurs des paramètres que la demande de l'habitant fixe, d'après le schéma des "
+    "paramètres (noms exacts, valeurs permises). N'invente rien : si la demande ne dit pas la valeur, laisse parametres vide. "
+    "Tu ne commandes rien : le code écrit et vérifie la commande."
+)
+
 PROMPT_PLAN = (
     "Analyse la demande de l'habitant et rends un plan : intention (commander, lire, decrire, preciser, hors_maison), "
     "demande_comprise, cibles avec le device_id exact de l'inventaire, l'action et la valeur demandée avec son unité "

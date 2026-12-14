@@ -9,13 +9,13 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langgraph.config import get_config
 from pydantic import ValidationError
 
-from app.agent.commande import COMMANDES, QUESTION, construire_lot
+from app.agent.commande import COMMANDES, MODELE, QUESTION, a_proposer, construire_lot
 from app.agent.conversion import PARAM_APPAREIL, PARAM_POURCENTAGE, convertir_luminosite
 from app.agent.etat import MessagesState
 from app.agent.guard import INVALIDE, REFUSEE, EXECUTEE, ECHEC, identifiant_run
 from app.agent.outils import LotDeCommandes
-from app.agent.plan import MESSAGE_INTROUVABLE, QUESTION_PRECISER, QUESTION_REFORMULER, Plan, cibles_lecture, etat_atteint, lecture_seule, valider_plan
-from app.agent.prompt import PROMPT_FINAL, PROMPT_PLAN, PROMPT_REFLEXION, construire_prompt
+from app.agent.plan import MESSAGE_INTROUVABLE, Proposition, QUESTION_PRECISER, QUESTION_REFORMULER, Plan, cibles_lecture, etat_atteint, lecture_seule, valider_plan
+from app.agent.prompt import PROMPT_FINAL, PROMPT_PARAMETRES, PROMPT_PLAN, PROMPT_REFLEXION, construire_prompt
 from app.agent.trouver import resoudre, sans_appareil, trouver_appareil
 from app.agent.reponse import (ReponseAgent, SortieModele, brouillon, completer, construire_appareils, lecture_fidele,
                                phrase_lecture, phrase_lot_interrompu, phrase_type, statut_depuis_code, non_tentees)
@@ -188,29 +188,71 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
                 "etapes": [{"type": "trouver", "intention": plan.intention,
                             "appareils": [c.device_id for c in plan.cibles]}]}
 
-    def commande_directe(state: MessagesState) -> dict | None:
-        """Commands written by the code from the validated plan: no model call, straight to the guard."""
+    async def _propositions(plan: Plan, demande: str, cibles: list) -> dict | None:
+        """One schema-constrained call: the model proposes the missing values, it never writes the command."""
+        fiches = []
+        for cible in cibles:
+            action = next(a for a in appareils[cible.device_id].actions if a.action == cible.action)
+            fiches.append({"device_id": cible.device_id, "action": cible.action, "valeur_demandee": cible.valeur,
+                           "unite": cible.unite, "schema_des_parametres": action.params})
+        try:
+            sortie = await modele.with_structured_output(Proposition).ainvoke(
+                [SystemMessage(content=PROMPT_PARAMETRES),
+                 HumanMessage(content=f"Demande : {demande}\nCibles : {json.dumps(fiches, ensure_ascii=False)}")])
+            sortie = sortie if isinstance(sortie, Proposition) else Proposition.model_validate(sortie)
+        except ERREURS_SCHEMA:
+            return None
+        resultat: dict = {}
+        for p in sortie.propositions:
+            resultat[(p.device_id, p.action)] = [(x.nom, x.valeur) for x in p.parametres]
+        return resultat
+
+    def _question(plan: Plan, question: str, appels: int) -> dict:
+        plan = plan.model_copy(update={"intention": "preciser", "cibles": [], "question": question})
+        return {"plan": plan.model_dump(), "statut": "question_code", "appels_llm": appels,
+                "etapes": [{"type": "question", "texte": question}]}
+
+    async def commande_directe(state: MessagesState) -> dict | None:
+        """Commands written by the code from the validated plan, straight to the guard. What the plan leaves
+        open (a text or multi-parameter setting) is proposed by the model as data, checked against the device
+        schema by the code; otherwise the agent asks the user. The model never gets the commander tool here."""
         if not state.get("plan") or state.get("deja_fait"):
             return None
         plan = Plan.model_validate(state["plan"])
+        if plan.intention != "commander":
+            return None
         demande = demande_du_tour(state)
         if set(resoudre(str(demande), maison_propre).ids) - {c.device_id for c in plan.cibles}:
             return None
+        appels = state.get("appels_llm", 0)
+        if not plan.cibles:
+            return _question(plan, QUESTION_PRECISER, appels)
         lot = construire_lot(plan, contexte, echelles)
-        if lot.statut != COMMANDES:
-            return None
+        if lot.statut == MODELE:
+            if appels >= budget_appels:
+                return {"statut": ARRET_BUDGET}
+            propositions = await _propositions(plan, str(demande), a_proposer(plan, contexte, echelles))
+            appels += 1
+            if propositions is None:
+                return _question(plan, QUESTION_PRECISER, appels)
+            lot = construire_lot(plan, contexte, echelles, propositions)
+            if lot.statut == MODELE:
+                return _question(plan, QUESTION_PRECISER, appels)
+        if lot.statut == QUESTION:
+            return _question(plan, lot.question, appels)
         args = {"explication": "Commandes écrites par le code à partir du plan.",
                 "commandes": lot.commandes}
         valides, verdicts = _lot_valide(args, echelles)
         pourcentages.update(lot.pourcentages)
         message = AIMessage(content="", tool_calls=[{"name": "commander", "id": "commande-directe", "args": args}])
         return {"messages": [message], "lot": valides, "verdicts": verdicts, "courante": None, "direct": True,
+                "appels_llm": appels,
                 "etapes": [{"type": "appel_outil", "outil": "commander", "args": args, "direct": True}]}
 
     async def agir(state: MessagesState) -> dict:
         if not state.get("messages") or not isinstance(state["messages"][-1], AIMessage) \
                 or not state["messages"][-1].tool_calls:
-            directe = commande_directe(state)
+            directe = await commande_directe(state)
             if directe is not None:
                 return directe
         appels = state.get("appels_llm", 0)
