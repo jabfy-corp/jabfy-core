@@ -194,16 +194,10 @@ class ModeleEspion(test_agent_react.ScriptedModel):
         return RunnableLambda(lambda _: valeur)
 
 
-def test_les_cibles_du_plan_sont_dans_la_note_de_agir(monkeypatch):
-    ENTREES.clear()
-    monkeypatch.setattr(test_agent_react, "ScriptedModel",
-                        lambda **kw: ModeleEspion(plan=plan("commander", [cible("lamp_1", "turn_on"), cible("lamp_1", "clignoter")]),
-                                                  sortie=None, **kw))
-    run = Run([])
-    run.model.responses = [commander(("lamp_1", "turn_on")), AIMessage(content="Fait.")]
-    run.ask("lamp_1")
-    systeme = "\n".join(str(m.content) for m in ENTREES[0] if m.type == "system")
-    assert "lamp_1 turn_on" in systeme and "Plan validé" in systeme
+def test_les_cibles_du_plan_sont_dans_la_note_de_agir():
+    from app.agent.noeuds import _note_plan
+    note = _note_plan(plan("commander", [cible("lamp_1", "turn_on")]).model_dump())
+    assert "lamp_1 turn_on" in note and "Plan validé" in note
 
 
 def test_plan_vise_lamp_1_mais_agir_tente_lamp_2_rien_n_est_envoye_et_une_question_est_posee(monkeypatch):

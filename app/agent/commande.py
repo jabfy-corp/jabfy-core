@@ -64,8 +64,65 @@ def _commande(appareil, cible, echelles: dict[str, int]):
     return {nom: valeur}, pct
 
 
-def construire_lot(plan, contexte, echelles: dict[str, int]) -> Lot:
-    """Commands for a command plan whose targets are all resolved; a question when a value is wrong; else the model."""
+def _coerce(schema: dict, brut):
+    """The value of a model proposal read as the schema's type, or None when it does not fit."""
+    type_ = schema.get("type")
+    texte = str(brut).strip()
+    if type_ in ("number", "integer"):
+        try:
+            valeur = float(texte.replace(",", "."))
+        except ValueError:
+            return None
+        if type_ == "integer":
+            return int(valeur) if valeur.is_integer() else None
+        return valeur
+    if type_ == "boolean":
+        return {"true": True, "vrai": True, "false": False, "faux": False}.get(texte.lower())
+    return texte
+
+
+def valider_params(action, paires: list[tuple[str, object]], appareil) -> dict | str:
+    """Params the model proposed, checked by the code against the action's schema: the params, or a question."""
+    schema = action.params or {}
+    proprietes = schema.get("properties") or {}
+    question = f"Quel réglage voulez-vous pour {nom_court(appareil.name)} ({action.action}) ?"
+    params = {}
+    for nom, brut in paires:
+        if nom not in proprietes:
+            return question
+        valeur = _coerce(proprietes[nom], brut)
+        propre = proprietes[nom]
+        if valeur is None or isinstance(valeur, bool) != (propre.get("type") == "boolean"):
+            return question
+        if isinstance(valeur, (int, float)) and not isinstance(valeur, bool) \
+                and not (propre.get("minimum", valeur) <= valeur <= propre.get("maximum", valeur)):
+            return question
+        if propre.get("enum") and valeur not in propre["enum"]:
+            return f"Quelle valeur pour {nom} : {', '.join(map(str, propre['enum']))} ?"
+        params[nom] = valeur
+    if set(schema.get("required") or []) - set(params):
+        return question
+    return params
+
+
+def a_proposer(plan, contexte, echelles: dict[str, int]) -> list:
+    """Targets the code cannot write alone (non-numeric or multi-parameter setting): the model may propose their values."""
+    appareils = {d.id: d for d in contexte.devices}
+    cibles = []
+    for cible in plan.cibles:
+        appareil = appareils.get(cible.device_id)
+        if appareil is None or cible in cibles_lecture(plan):
+            continue
+        action = next((a for a in appareil.actions if a.action == cible.action), None)
+        if action is not None and (action.params or {}).get("properties") \
+                and _commande(appareil, cible, echelles) is None:
+            cibles.append(cible)
+    return cibles
+
+
+def construire_lot(plan, contexte, echelles: dict[str, int], propositions: dict | None = None) -> Lot:
+    """Commands for a command plan whose targets are all resolved; a question when a value is wrong or missing;
+    the model only when a proposal is still to be asked (statut MODELE): it never writes the command itself."""
     appareils = {d.id: d for d in contexte.devices}
     if plan.intention != "commander" or not plan.cibles:
         return Lot(MODELE, [], {})
@@ -79,6 +136,17 @@ def construire_lot(plan, contexte, echelles: dict[str, int]) -> Lot:
         if appareil is None:
             return Lot(MODELE, [], {})
         resultat = _commande(appareil, cible, echelles)
+        if resultat is None:
+            action = next((a for a in appareil.actions if a.action == cible.action), None)
+            if action is None:
+                return Lot(QUESTION, [], {}, f"{nom_court(appareil.name)} ne sait pas faire « {cible.action} ». Que voulez-vous ?")
+            if not (action.params or {}).get("properties"):
+                return Lot(QUESTION, [], {}, f"Quel réglage voulez-vous pour {nom_court(appareil.name)} ?")
+            paires = (propositions or {}).get((cible.device_id, cible.action))
+            if paires is None:
+                return Lot(MODELE, [], {})
+            resultat = valider_params(action, paires, appareil)
+            resultat = resultat if isinstance(resultat, str) else (resultat, None)
         if isinstance(resultat, str):
             return Lot(QUESTION, [], {}, resultat)
         if resultat is None:

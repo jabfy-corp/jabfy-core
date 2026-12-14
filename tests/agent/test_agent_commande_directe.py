@@ -107,10 +107,10 @@ def test_reglage_texte_garde_le_chemin_du_modele_sans_question():
     assert lot.statut == MODELE
 
 
-def test_valeur_sans_parametre_garde_le_chemin_du_modele():
-    from app.agent.commande import MODELE, construire_lot
+def test_valeur_sans_parametre_est_une_question_du_code():
+    from app.agent.commande import QUESTION, construire_lot
     lot = construire_lot(plan("commander", [cible("lamp_1", "turn_on", 50, "%")]), contexte_texte(), {})
-    assert lot.statut == MODELE
+    assert lot.statut == QUESTION and lot.question
 
 
 def test_demande_mixte_la_lecture_nommee_n_est_pas_perdue(monkeypatch):
