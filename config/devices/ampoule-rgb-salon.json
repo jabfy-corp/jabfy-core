@@ -1,0 +1,38 @@
+{
+  "@context": "https://www.w3.org/2022/wot/td/v1.1",
+  "id": "salon_rgb",
+  "title": "Ampoule RGB du salon",
+  "@type": "rgb_bulb",
+  "actions": {
+    "turn_on": {
+      "title": "Allumer",
+      "rights": {
+        "mode": "autonome"
+      }
+    },
+    "turn_off": {
+      "title": "Éteindre",
+      "rights": {
+        "mode": "autonome"
+      }
+    },
+    "toggle": {
+      "title": "Basculer",
+      "rights": {
+        "mode": "autonome"
+      }
+    },
+    "set_brightness": {
+      "title": "Régler la luminosité",
+      "rights": {
+        "mode": "autonome"
+      }
+    },
+    "set_color": {
+      "title": "Changer la couleur",
+      "rights": {
+        "mode": "jamais"
+      }
+    }
+  }
+}

@@ -88,7 +88,7 @@ def test_lecture_temperature_avec_unites(monkeypatch):
     reponse = ReponseAgent.model_validate(state["reponse"])
     valeurs = {(a.grandeur, a.valeur, a.unite) for a in reponse.appareils}
     assert ("température", 21.5, "°C") in valeurs and ("humidité", 45, "%") in valeurs
-    assert "21.5 °C" in reponse.message and "45 %" in reponse.message
+    assert "21,5 °C" in reponse.message and "45 %" in reponse.message
     assert reponse.statut == "info"
 
 
@@ -190,7 +190,7 @@ def test_virgule_francaise_et_degres_ecrits_en_lettres_sont_reconnus():
                      unite="°C", resultat="lu")
     assert completer("Il fait 21,5 °C.", [fiche]) == "Il fait 21,5 °C."
     assert completer("Il fait 21,5 degrés.", [fiche]) == "Il fait 21,5 degrés."
-    assert completer("Il fait 25 °C.", [fiche], "Repli.") == "Repli. thermo : température 21.5 °C."
+    assert completer("Il fait 25 °C.", [fiche], "Repli.") == "Repli. thermo : température 21,5 °C."
 
 
 def test_lecture_ne_garde_que_la_grandeur_demandee(monkeypatch):

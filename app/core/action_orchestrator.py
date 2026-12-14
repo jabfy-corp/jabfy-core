@@ -154,7 +154,8 @@ class ActionOrchestrator:
         self._runtime.register_inventory(context)
         modele = self._agent_model(job.model, job.reflexion) if job.reflexion else self._agent_model(job.model)
         graph = construire_graphe(modele, self.bus, context, self._checkpointer,
-                                  journal=self._journal, contexte_courant=self._fetch_context)
+                                  journal=self._journal, contexte_courant=self._fetch_context,
+                                  garde=self._runtime.guard)
         self._journal.update(job.run_id, status="running")
         config = config_run(job.run_id, job.conversation_id)
         entree = {"messages": [HumanMessage(sanitize_text(job.message, MAX_MESSAGE_LENGTH, multiline=True))]}

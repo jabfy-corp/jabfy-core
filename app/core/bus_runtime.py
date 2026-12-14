@@ -19,6 +19,7 @@ from jabfy_bus.verification.engine import VerificationEngine
 from jabfy_bus.verification.policies import Policy
 
 from app.core.guard import CoreGuard
+from app.devices.fiche import DOSSIER_FICHES
 from app.schemas.simulation import SimulationContext
 
 logger = logging.getLogger(__name__)
@@ -31,6 +32,7 @@ class BusRuntime:
         *,
         mqtt_broker: str = "",
         base_topic: str = "zigbee2mqtt",
+        fiches_dir=DOSSIER_FICHES,
     ) -> None:
         self.bus = UniversalJsonBus()
         self.audit = AuditLog()
@@ -39,7 +41,7 @@ class BusRuntime:
         self.registry.attach(self.bus)
         self.z2m = Zigbee2MQTTAdapter(self.bus, base_topic=base_topic, name="core_z2m_adapter")
         self.z2m.start()
-        self.guard = CoreGuard(policies)
+        self.guard = CoreGuard(policies, fiches_dir)
         self.verification = VerificationEngine(self.bus, authorizer=self.guard)
         self.verification.attach()
         self.execution = ExecutionLayer(self.bus, audit=self.audit)

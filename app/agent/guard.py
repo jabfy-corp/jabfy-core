@@ -11,7 +11,7 @@ from uuid import uuid4
 
 from jabfy_bus.core.message import Entity, new_message
 from jabfy_bus.core.types import MessageType, TrustLevel
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import HumanMessage, ToolMessage
 from langgraph.config import get_config
 from langgraph.graph import END, START, StateGraph
 
@@ -22,6 +22,8 @@ from app.schemas.simulation import SimulationContext
 from app.simulation.planner import _validators
 
 EXECUTEE, REFUSEE, INVALIDE, ECHEC = "executee", "refusee", "invalide", "echec"
+A_CONFIRMER = "a_confirmer"
+CONFIRMATION_REQUISE = "guard:CONFIRMATION_REQUIRED"
 
 
 def identifiant_run(config: dict) -> str:
@@ -99,7 +101,8 @@ def construire_sous_graphe_guard(bus, contexte: SimulationContext, journal: RunJ
             entity=Entity(id=appareil.bus.entity_id, domain=appareil.bus.domain, location=appareil.room_id),
             command={"action": commande["action"], "params": commande["params"],
                      "protocol": "zigbee", "target": appareil.bus.topic},
-            raw={"run_id": run_id, "device_id": appareil.id},
+            raw={"run_id": run_id, "device_id": appareil.id,
+                 "conversation_id": get_config().get("configurable", {}).get("thread_id", run_id)},
         )
         if journal is not None:
             journal.add_step(run_id, requete.message_id, {k: commande[k] for k in
@@ -108,6 +111,13 @@ def construire_sous_graphe_guard(bus, contexte: SimulationContext, journal: RunJ
         resultat = resultats.pop(requete.message_id, None)
         if resultat is None:
             fin = verdict(commande, ECHEC, "Le bus n'a pas confirmé l'exécution.")
+        elif resultat["type"] == "command.rejected" \
+                and resultat["raw"].get("decision", {}).get("policy") == CONFIRMATION_REQUISE:
+            fin = verdict(commande, A_CONFIRMER, resultat["raw"]["decision"].get("reason"))
+            demande = next((m.content for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), "")
+            return {"verdicts": [*state.get("verdicts", []), fin], "courante": None,
+                    "en_attente": {"commandes": [commande, *state.get("lot", [])], "demande": demande},
+                    "etapes": [{"type": "verdict", **fin}]}
         elif resultat["type"] == "command.rejected":
             fin = verdict(commande, REFUSEE, resultat["raw"].get("decision", {}).get("reason"))
         elif resultat["raw"].get("success") is True:
@@ -138,7 +148,7 @@ def construire_sous_graphe_guard(bus, contexte: SimulationContext, journal: RunJ
         return "attendre_delai" if state.get("courante") else "prendre_commande_suivante"
 
     def apres_publication(state: MessagesState) -> str:
-        if state["verdicts"][-1]["verdict"] == ECHEC:
+        if state["verdicts"][-1]["verdict"] in (ECHEC, A_CONFIRMER):
             return "renvoyer_verdicts"
         return "prendre_commande_suivante"
 

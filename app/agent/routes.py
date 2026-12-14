@@ -30,4 +30,10 @@ def apres_lecture(state: MessagesState) -> Literal["agir", "repondre"]:
 
 
 def apres_guard(state: MessagesState) -> Literal["agir", "repondre"]:
-    return "repondre" if state.get("direct") else "agir"
+    return "repondre" if state.get("direct") or state.get("en_attente") else "agir"
+
+
+def apres_confirmation(state: MessagesState) -> Literal["reflechir", "guard", "__end__"]:
+    if state.get("direct"):
+        return "guard"
+    return "__end__" if state.get("statut") else "reflechir"

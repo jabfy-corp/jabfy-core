@@ -1,6 +1,7 @@
 """Nodes of the ReAct loop: contexte, reflechir, trouver, agir, repondre. None of them touches the bus
 except reflechir, which publishes the reasoning event; commands only go out through the guard subgraph."""
 import json
+import re
 
 import openai
 from jabfy_bus.core.message import Entity, Value, new_message
@@ -12,6 +13,8 @@ from pydantic import ValidationError
 from app.agent.commande import COMMANDES, MODELE, QUESTION, a_proposer, construire_lot
 from app.agent.conversion import PARAM_APPAREIL, PARAM_POURCENTAGE, convertir_luminosite
 from app.agent.etat import MessagesState
+from app.agent.inventaire import nom_court
+from app.devices.fiche import DOSSIER_FICHES, charger_fiches
 from app.agent.guard import INVALIDE, REFUSEE, EXECUTEE, ECHEC, identifiant_run
 from app.agent.outils import LotDeCommandes
 from app.agent.plan import MESSAGE_INTROUVABLE, Proposition, QUESTION_PRECISER, QUESTION_REFORMULER, Plan, cibles_lecture, etat_atteint, lecture_seule, valider_plan
@@ -19,6 +22,7 @@ from app.agent.prompt import PROMPT_FINAL, PROMPT_PARAMETRES, PROMPT_PLAN, PROMP
 from app.agent.trouver import resoudre, sans_appareil, trouver_appareil
 from app.agent.reponse import (ReponseAgent, SortieModele, brouillon, completer, construire_appareils, lecture_fidele,
                                phrase_lecture, phrase_lot_interrompu, phrase_type, statut_depuis_code, non_tentees)
+from app.agent.reponse import objets_mesures
 from app.core.guard import SOURCE
 from app.schemas.simulation import ModelProposal
 from app.core.sanitize import sanitize_text, sanitize_tree
@@ -114,11 +118,46 @@ async def _sortie_modele(modele, demande: str, brouillon_modele: str, fiches: li
     return sortie if sortie.message.strip() else None
 
 
+OUI = re.compile(r"\s*(oui|ouais|ok|d'accord|vas-y|confirme|c'est bon)[\s.!]*", re.IGNORECASE)
+NON = re.compile(r"\s*(non|annule|stop|laisse tomber|ne fais rien)[\s.!]*", re.IGNORECASE)
+
+
+COULEURS = {(255, 0, 0): "rouge", (0, 255, 0): "vert", (0, 0, 255): "bleu", (255, 255, 0): "jaune",
+            (255, 255, 255): "blanc", (255, 165, 0): "orange", (128, 0, 128): "violet", (255, 192, 203): "rose",
+            (0, 255, 255): "cyan", (255, 0, 255): "magenta"}
+
+
+def _valeur_en_clair(params: dict) -> str:
+    couleur = params.get("color")
+    if isinstance(couleur, dict) and {"r", "g", "b"} <= set(couleur):
+        rvb = (couleur["r"], couleur["g"], couleur["b"])
+        nom = COULEURS.get(rvb)
+        return f"{nom} {rvb}" if nom else str(rvb)
+    return ", ".join(f"{cle} {valeur}" for cle, valeur in params.items())
+
+
+def phrase_confirmation(commande: dict, appareils: dict) -> str:
+    """What the guard will let through if the habitant says yes: device, action and parameters of the command itself."""
+    appareil = appareils.get(commande["device_id"])
+    nom = nom_court(appareil.name) if appareil is not None else commande["device_id"]
+    valeur = _valeur_en_clair(commande["params"])
+    if commande["action"] == "set_color":
+        action = f"Changer la couleur de « {nom} » en {valeur}"
+    else:
+        action = f"{commande['action']} sur « {nom} »" + (f" ({valeur})" if valeur else "")
+    return f"{action} ? Répondez oui ou non."
+
+
 def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_actif: bool = True,
-                 modele_lectures=None):
+                 modele_lectures=None, garde=None):
     maison = contexte.model_dump(exclude={"devices": {"__all__": {"bus"}}})
     maison_propre = sanitize_tree(maison)
     prompt = construire_prompt(maison_propre)
+    fiches_appareils = {fiche.id: fiche for fiche in charger_fiches(getattr(garde, "fiches_dir", DOSSIER_FICHES))}
+    for device in maison_propre["devices"]:
+        if device["id"] in fiches_appareils:
+            device["alias"] = fiches_appareils[device["id"]].tous_les_alias()
+    mesures = objets_mesures(fiches_appareils.values())
     echelles = _echelles_luminosite(contexte)
     appareils = {device.id: device for device in contexte.devices}
     pourcentages: dict[tuple[str, int], float] = {}
@@ -128,6 +167,28 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         return {"maison": maison, "appels_llm": 0, "statut": "", "lot": [], "courante": None,
                 "verdicts": [], "plan": None, "deja_fait": False, "direct": False, "etapes": [{"type": "debut"}],
                 "refuses": [], "non_tentees": [], "question_precedente": (state.get("reponse") or {}).get("question")}
+
+    def confirmation(state: MessagesState) -> dict:
+        """The turn after a question from the guard: « oui » replays the stored batch with the confirmation,
+        « non » drops it, anything else is a new request."""
+        attente = state.get("en_attente")
+        if not attente:
+            return {}
+        libre = {"en_attente": None, "question_precedente": None}
+        reponse = _derniere_demande(state)
+        premiere = attente["commandes"][0]
+        conversation = get_config().get("configurable", {}).get("thread_id", "")
+        if OUI.fullmatch(reponse) and garde is not None \
+                and garde.confirmer(conversation, premiere["device_id"], premiere["action"]):
+            args = {"explication": "Lot confirmé par l'habitant.", "commandes": attente["commandes"]}
+            message = AIMessage(content="", tool_calls=[{"name": "commander", "id": "commande-directe", "args": args}])
+            return {**libre, "messages": [message], "lot": attente["commandes"], "direct": True,
+                    "etapes": [{"type": "appel_outil", "outil": "commander", "args": args, "direct": True}]}
+        if NON.fullmatch(reponse):
+            sortie = ReponseAgent(statut="info", message="D'accord, je n'envoie rien.")
+            return {**libre, "statut": "no_action", "reponse": sortie.model_dump(),
+                    "messages": [AIMessage(content=sortie.message)]}
+        return libre
 
     def demande_du_tour(state: MessagesState) -> str:
         """The last request; a reply naming no device (« oui ») is read together with the question it answers.
@@ -299,7 +360,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         elif lecture_seule(plan):
             demande = demande_du_tour(state)
             fiches = construire_appareils(_depuis_dernier_humain(state["messages"]), [], appareils, pourcentages,
-                                          echelles, str(demande))
+                                          echelles, str(demande), mesures)
             statut, graphe, message, question = "info", "no_action", phrase_lecture(fiches), None
         elif plan.intention == "preciser":
             fiches, graphe, question = [], "no_action", plan.question
@@ -324,6 +385,11 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         return non_tentees(commandes, [e for e in debut if e["type"] == "verdict"], appareils)
 
     async def repondre(state: MessagesState) -> dict:
+        if state.get("en_attente"):
+            question = phrase_confirmation(state["en_attente"]["commandes"][0], appareils)
+            reponse = ReponseAgent(statut="question", message="J'ai besoin de votre accord.", question=question)
+            return {"statut": "no_action", "reponse": reponse.model_dump(),
+                    "messages": [AIMessage(content=f"{reponse.message} {question}")]}
         if state.get("statut") == HORS_PLAN:
             reponse = ReponseAgent(statut="question", message="J'ai besoin d'une précision.",
                                    question=QUESTION_PRECISER)
@@ -355,7 +421,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         humains = _depuis_dernier_humain(state["messages"])
         demande = demande_du_tour(state)
         fiches = construire_appareils(humains, [e for e in debut if e["type"] == "verdict"], appareils,
-                                      pourcentages, echelles, demande)
+                                      pourcentages, echelles, demande, mesures)
         interrompu = _non_tentees_direct(state, debut)
         lues = [f for f in fiches if f.resultat == "lu"]
         if brouillon_modele is None and not interrompu:
@@ -379,7 +445,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         sortie["messages"] = [AIMessage(content=texte)]
         return sortie
 
-    return {"contexte": contexte_noeud, "reflechir": reflechir, "trouver": trouver, "lire": lire, "agir": agir, "repondre": repondre}
+    return {"contexte": contexte_noeud, "confirmation": confirmation, "reflechir": reflechir, "trouver": trouver, "lire": lire, "agir": agir, "repondre": repondre}
 
 
 def _depuis_dernier_debut(etapes: list[dict]) -> list[dict]:
