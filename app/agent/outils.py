@@ -1,6 +1,7 @@
 """Tools the model can call. Reads return sanitized inventory data; commander only declares a batch,
 the guard subgraph is what publishes it."""
 import json
+import os
 from typing import Any
 
 from langchain_core.tools import StructuredTool, tool
@@ -13,10 +14,18 @@ from app.schemas.simulation import SimulationContext
 MODELE_DEFAUT = "qwen2.5:1.5b"
 OLLAMA_URL = "http://127.0.0.1:11434/v1"
 
+REFLEXION = {
+    "0": {"reasoning_effort": "none"},
+    "faible": {"thinking_budget_tokens": 64},
+    "moyen": {"thinking_budget_tokens": 256},
+}
+
 
 def creer_modele(modele: str = MODELE_DEFAUT, base_url: str = OLLAMA_URL, api_key: str = "ollama",
                  timeout: float | None = None):
-    return ChatOpenAI(model=modele, base_url=base_url, api_key=api_key, temperature=0, timeout=timeout)
+    extra = REFLEXION[os.getenv("JABFY_REFLEXION")] if os.getenv("JABFY_REFLEXION") else None
+    return ChatOpenAI(model=modele, base_url=base_url, api_key=api_key, temperature=0, timeout=timeout,
+                      extra_body=extra)
 
 
 class Commande(BaseModel):
