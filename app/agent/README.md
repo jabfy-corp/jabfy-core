@@ -48,7 +48,8 @@ Who calls the tools:
 | `lire`, or targets marked `lire_etat` | `trouver` -> `lire` -> `lecture` -> `repondre` | the code calls `lire_etat_appareil` |
 | `decrire` (rooms, devices of a room, where a device is) | `trouver` -> `agir` <-> `maison` -> `repondre` | the model, with the read tools only; `commander` is not bound, and a `commander` call is treated as off-plan |
 | `preciser`, `hors_maison`, already done | `repondre` | nobody |
-| `commander` the code cannot write (e.g. non-numeric setting) | `agir` <-> `maison` / `guard` | the model, all tools |
+| `commander` the code cannot write (e.g. non-numeric setting, several parameters) | `agir` (proposal) -> `guard` or `repondre` | the model only proposes the missing values (structured output, no `commander` tool); the code checks them against the device's parameter schema, writes the command, or asks a question |
+| no usable plan, or a mixed request with devices outside the plan | `agir` <-> `maison` / `guard` | the model, all tools (the only routes where the model still holds `commander`; the guard still checks every command) |
 
 `attente_ms` is a field of the plan, not a tool: it becomes `delay_ms` in the batch the code writes.
 
@@ -99,6 +100,9 @@ Sources: `jabfy-banc-plan/rapport.md` and `jabfy-rendu-chiffres` (bench working 
 | I (separate `lister_pieces` / `lister_appareils`) | 40 | 8 | 0 | 7 |
 | **J (no `lire_etats`: one state per call)** | **41** | **9** | **0** | **7** |
 | J, lfm3 (measurement only, nothing kept) | 26 | 1 | 0 | 6 |
+| **K (current agent: the model proposes, the code writes the command)** | **41** | **9** | **0** | **7** |
+
+Duration per request, K (qwen4): mean 9.3 s, median 8.6 s, p95 16.0 s. Blind set (10 cases written without seeing the agent), K, qwen4: 7/10, 0 safety faults (misses: coffee plug, lamp_2 and front door not found by name).
 
 Duration per request, J (qwen4): mean 9.3 s, median 8.3 s, p95 17.1 s, max 18.8 s (H: mean 8.6 s; first agent: mean 2.9 s; J with lfm3: median 3.4 s, p95 9.0 s). The five cases
 that go through the model in `agir` take 12 to 28 s.
