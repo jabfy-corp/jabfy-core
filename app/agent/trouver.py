@@ -202,12 +202,14 @@ def _a_lire(ids: list[str], demande: str, maison: dict) -> list[str]:
 
 
 def trouver_appareil(plan: Plan, demande: str, maison: dict) -> Plan:
-    """Check the model's plan against the request: not found -> reformulate, several -> ask, one -> keep or fix."""
+    """Check the model's plan against the request: not found -> the model's own question, else reformulate;
+    several -> ask; one -> keep or fix."""
     if plan.intention not in ("commander", "lire"):
         return plan
     resolution = resoudre(demande, maison)
     if resolution.statut == "introuvable":
-        return plan.model_copy(update={"intention": "preciser", "cibles": [], "question": QUESTION_REFORMULER})
+        return plan.model_copy(update={"intention": "preciser", "cibles": [],
+                                       "question": plan.question or QUESTION_REFORMULER})
     if resolution.statut == "plusieurs" and _lecture(plan) and (lus := _a_lire(resolution.ids, demande, maison)):
         cibles = [Cible(device_id=i, action=ACTION_LECTURE) for i in lus]
         return plan.model_copy(update={"intention": "lire", "cibles": cibles, "question": None})

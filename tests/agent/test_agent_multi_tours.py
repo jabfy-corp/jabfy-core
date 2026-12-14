@@ -82,6 +82,22 @@ def test_oui_a_une_question_que_le_code_ne_sait_pas_lire_garde_le_plan_du_modele
     assert reponse.statut == "info" and [a.device_id for a in reponse.appareils] == ["salon_temp"]
 
 
+def test_scenario_de_joan_demande_double_puis_oui(monkeypatch):
+    """Live run 055e71eb: the model planned the lamp and the salon sensor and asked about the kitchen; the code
+    replaced its question by « Pouvez-vous reformuler ? » because « la cuisine » holds no temperature sensor."""
+    question = ("Il n'y a pas de capteur de température en cuisine : seul salon_temp (Salon) mesure la température. "
+                "Veux-tu que je lise celui du salon ?")
+    premier_plan = plan("commander", [cible("lamp_1", "turn_on"), cible("salon_temp", "lire_etat")], question=question)
+    run, _ = run_tours(monkeypatch, [premier_plan, plan("lire", [cible("salon_temp", "lire_etat")])],
+                       maison=maison_salon())
+    premier = ReponseAgent.model_validate(
+        tour(run, "allume la lampe 1 du salon et regarde la temp de la cuisine", "r1")["reponse"])
+    assert premier.statut == "question" and premier.question == question and run.requests == []
+    reponse = ReponseAgent.model_validate(tour(run, "oui", "r2")["reponse"])
+    assert reponse.statut == "info" and [a.device_id for a in reponse.appareils] == ["salon_temp"]
+    assert "21.6" in reponse.message
+
+
 def test_oui_sans_question_precedente_reste_incompris(monkeypatch):
     run, _ = run_tours(monkeypatch, [plan("lire", [cible("salon_temp", "lire_etat")])], maison=maison_salon())
     reponse = ReponseAgent.model_validate(tour(run, "oui", "r1")["reponse"])

@@ -174,9 +174,11 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         if brut is None:
             return {}
         demande, propose = demande_du_tour(state), Plan.model_validate(brut)
-        trouve = trouver_appareil(propose, demande, maison_propre)
-        if trouve.question == QUESTION_REFORMULER and demande != _derniere_demande(state):
+        reponse_a_question = demande != _derniere_demande(state)
+        if reponse_a_question and resoudre(demande, maison_propre).statut == "introuvable":
             trouve = propose
+        else:
+            trouve = trouver_appareil(propose, demande, maison_propre)
         plan = valider_plan(trouve, contexte)
         if etat_atteint(plan, contexte, echelles) is None:
             lot = construire_lot(plan, contexte, echelles)
