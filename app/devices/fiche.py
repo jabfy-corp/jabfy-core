@@ -51,6 +51,7 @@ class Fiche(BaseModel):
     aliases: list[str] = Field(default_factory=list)
     properties: dict[str, Propriete] = Field(default_factory=dict)
     feature_of_interest: ObjetMesure | None = Field(None, alias="featureOfInterest")
+    sources: dict[str, Literal["manuel", "appareil", "habitant"]] = Field(default_factory=dict)
 
     def tous_les_alias(self) -> list[str]:
         objet = self.feature_of_interest
