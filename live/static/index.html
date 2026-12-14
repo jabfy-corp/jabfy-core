@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent jabfy en direct : nœuds, état LangGraph, Guard, MQTT et maison avant/après</title>
+<style>
+:root{--bg:#f6f7f9;--card:#fff;--ink:#1c2430;--mut:#6b7686;--ok:#1b7f4c;--ko:#b3261e;--run:#b26a00;--hl:#fff3b0;--line:#dde1e7}
+@media(prefers-color-scheme:dark){:root{--bg:#14171c;--card:#1d222a;--ink:#e6e9ee;--mut:#98a2b3;--ok:#4cc38a;--ko:#ff7b72;--run:#e3a008;--hl:#5a4a00;--line:#2d3440}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+header{padding:12px 16px;border-bottom:1px solid var(--line);background:var(--card)}
+h1{font-size:17px;margin:0 0 4px}.mut{color:var(--mut);font-size:13px}
+main{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:12px;padding:12px}
+@media(max-width:1000px){main{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin-bottom:12px}
+.card h2{font-size:14px;margin:0 0 6px;text-transform:uppercase;letter-spacing:.04em;color:var(--mut)}
+form{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+input[type=text]{flex:1;min-width:200px;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+select,button{padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--ink)}
+button.go{background:var(--ink);color:var(--bg);font-weight:600}
+#frise{display:flex;flex-wrap:wrap;gap:6px;align-items:flex-start}
+.noeud{border:2px solid var(--line);border-radius:8px;padding:6px 10px;cursor:pointer;background:var(--bg);min-width:96px}
+.noeud.fait{border-color:var(--ok)}.noeud.cours{border-color:var(--run);animation:p 1s infinite}.noeud.erreur{border-color:var(--ko)}
+.noeud.sel{outline:3px solid var(--ink)}.noeud small{display:block;color:var(--mut)}
+.noeud.interne{margin-left:14px;border-style:dashed}
+@keyframes p{50%{opacity:.55}}
+pre{margin:0;white-space:pre-wrap;word-break:break-word;font:12px/1.4 ui-monospace,monospace}
+details{border:1px solid var(--line);border-radius:6px;margin:4px 0;padding:2px 8px}
+details.chg{background:var(--hl)}summary{cursor:pointer;font-weight:600}
+table{border-collapse:collapse;width:100%;table-layout:fixed;word-break:break-word}td,th{border-bottom:1px solid var(--line);padding:3px 6px;text-align:left;font-size:13px;vertical-align:top}
+tr.diff td{background:var(--hl)}
+.badge{display:inline-block;padding:1px 8px;border-radius:10px;font-size:12px;font-weight:600;border:1px solid var(--line)}
+.ok{color:var(--ok)}.ko{color:var(--ko)}.att{color:var(--run);font-weight:600}
+.msg{border-left:3px solid var(--line);padding:2px 8px;margin:3px 0}.msg.nv{background:var(--hl)}
+iframe{width:100%;height:520px;border:1px solid var(--line);border-radius:6px;background:#fff}
+.hist div{padding:5px 0;border-bottom:1px solid var(--line);cursor:pointer}
+</style></head><body>
+<header>
+<h1>Agent jabfy en direct</h1>
+<div class="mut">Pile visée : <b id="pile">…</b></div>
+<div class="mut">La réflexion interne du modèle n'est pas montrée : on voit seulement ce qu'il a rendu (plan, commandes, réponse) et ce que le code en a fait.</div>
+<form id="f"><input type="text" id="texte" value="allume la lampe du salon" aria-label="Demande à la maison">
+<select id="modele" aria-label="Modèle"></select><button class="go" id="envoyer">Envoyer</button></form>
+<div id="attente" class="att"></div>
+</header>
+<main>
+<section>
+<div class="card"><h2>Étapes de l'agent (clique un nœud pour voir l'état à ce moment)</h2><div id="frise" class="mut">Aucune demande pour l'instant.</div><div id="durees" class="mut" style="margin-top:6px"></div></div>
+<div class="card"><h2 id="titreEtat">État LangGraph</h2><div id="etat" class="mut">Choisis un nœud.</div></div>
+<div class="card"><h2>Ce que l'agent a compris</h2><div id="compris" class="mut">—</div><h2 style="margin-top:10px">Plan (JSON)</h2><pre id="plan">—</pre></div>
+<div class="card"><h2>Commandes proposées</h2><div id="cmds" class="mut">—</div></div>
+<div class="card"><h2>Verdict du Guard</h2><div id="guard" class="mut">—</div></div>
+<div class="card"><h2>Messages MQTT publiés</h2><div id="mqtt" class="mut">—</div></div>
+<div class="card"><h2>État de la maison, avant et après</h2><div id="maison" class="mut">—</div></div>
+<div class="card"><h2>Réponse finale</h2><div id="reponse" class="mut">—</div></div>
+</section>
+<aside>
+<div class="card"><h2>Historique de la session</h2><div id="hist" class="hist mut">—</div></div>
+<div class="card"><h2>La maison (SIM)</h2><div class="mut" id="simlien"></div><iframe id="sim" title="Simulateur de maison"></iframe></div>
+</aside>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+const J=v=>JSON.stringify(v,null,2);
+let run=null,noeuds=[],sel=null,es=null,tick=null;
+function fmt(ms){return ms==null?'…':(ms<1000?Math.round(ms)+' ms':(ms/1000).toFixed(1)+' s')}
+async function init(){
+ const c=await (await fetch('api/config')).json();
+ $('pile').textContent=`SIM ${c.pile.sim} · core ${c.pile.core} · MQTT ${c.pile.mqtt}`;
+ $('modele').innerHTML=c.modeles.map(m=>`<option>${m}</option>`).join('');
+ $('sim').src=location.origin.replace(/:\d+$/,'')+':8496/';
+ $('simlien').innerHTML=`<a href="${$('sim').src}" target="_blank">ouvrir la SIM seule</a>`;
+ histo();
+}
+async function histo(){
+ const h=await (await fetch('api/historique')).json();
+ $('hist').innerHTML=h.length?h.map(r=>`<div data-id="${r.id}">${new Date(r.debut*1000).toLocaleTimeString()} · ${esc(r.modele)}<br>${esc(r.texte)}${r.actif?' <span class="att">en cours</span>':''}</div>`).join(''):'Aucune demande.';
+ $('hist').querySelectorAll('[data-id]').forEach(d=>d.onclick=()=>ouvrir(d.dataset.id,false));
+}
+$('f').onsubmit=async e=>{
+ e.preventDefault();$('envoyer').disabled=true;
+ try{
+  const r=await fetch('api/demande',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({texte:$('texte').value,modele:$('modele').value})});
+  if(!r.ok){$('attente').textContent='Refusé : '+(await r.json()).detail;return}
+  ouvrir((await r.json()).id,true);
+ }finally{$('envoyer').disabled=false}
+};
+function ouvrir(id,live){
+ if(es)es.close();clearInterval(tick);
+ run={id,events:[],actif:true};noeuds=[];sel=null;
+ es=new EventSource(`api/runs/${id}/flux`);
+ es.onmessage=m=>{run.events.push(JSON.parse(m.data));rendre()};
+ es.onerror=()=>{es.close();run.actif=false;rendre();histo()};
+ tick=setInterval(rendre,500);
+ $('maison').textContent='—';$('etat').textContent='Choisis un nœud.';$('titreEtat').textContent='État LangGraph';rendre();
+}
+function rendre(){
+ if(!run)return;
+ const ev=run.events,ag=ev.filter(e=>e.kind==='agent');
+ noeuds=[];const ouverts={};let etatInit=null,etatFinal=null,fin=null,enfile=null,debut=null;
+ let precedent=null;
+ for(const e of ag){
+  const t=e.evt;
+  if(t==='en_file')enfile=e;
+  if(t==='debut'){debut=e;etatInit=e.etat;precedent=e.etat}
+  if(t==='tache_debut'){const n={id:e.tache,noeud:e.noeud,chemin:e.chemin,t0:e.t_core,t1:null,erreur:null,maj:null,champs:[],avant:precedent,apres:null};noeuds.push(n);ouverts[e.tache]=n}
+  if(t==='maj'){const n=[...noeuds].reverse().find(x=>x.noeud===e.noeud&&x.t1==null&&x.chemin.join()===e.chemin.join());
+   if(n){n.maj=e.maj;n.champs=e.champs;n.apres=e.etat;}
+   if(e.chemin.length===0){precedent=e.etat;etatFinal=e.etat}}
+  if(t==='tache_fin'){const n=ouverts[e.tache];if(n){n.t1=e.t_core;n.erreur=e.erreur}}
+  if(t==='fin')fin=e;
+ }
+ // état d'avant de chaque nœud : l'état après le nœud précédent du même niveau
+ let prevParNiveau={};
+ for(const n of noeuds){const k=n.chemin.join('/');n.avant=prevParNiveau[k]||(n.chemin.length?prevParNiveau['']:etatInit)||etatInit;if(n.apres)prevParNiveau[k]=n.apres}
+ const dem=ev.find(e=>e.kind==='maison_avant');
+ const maisonApres=[...ev].reverse().find(e=>e.kind==='maison_apres');
+ const termine=ev.some(e=>e.kind==='termine');
+ // frise
+ const maintenant=Date.now()/1000;
+ $('frise').innerHTML=noeuds.length?noeuds.map((n,i)=>{
+  const cours=n.t1==null,d=(n.t1||maintenant)-n.t0;
+  const att=cours&&d>2&&['reflechir','agir','repondre'].includes(n.noeud);
+  return `<div class="noeud ${n.erreur?'erreur':cours?'cours':'fait'} ${n.chemin.length?'interne':''} ${sel===i?'sel':''}" data-i="${i}">${esc(n.noeud)}<small>${cours?(att?'en attente du modèle…':'en cours…'):fmt(d*1000)}</small></div>`}).join('')
+  :(enfile?'<span class="att">En file d\'attente chez AgentOS…</span>':'<span class="mut">Démarrage…</span>');
+ $('frise').querySelectorAll('.noeud').forEach(d=>d.onclick=()=>{sel=+d.dataset.i;rendre()});
+ const enAttente=!debut&&!termine&&enfile;
+ $('attente').textContent=enAttente?'En attente du modèle : la file AgentOS est occupée (un banc peut tourner). La page attend, elle ne gèle pas.':'';
+ // durées
+ const t0=(enfile||debut||{}).t_core||(ev[0]||{}).t||maintenant,tot=(fin?fin.t_core:maintenant)-t0;
+ $('durees').textContent=noeuds.length?`Durée totale ${fmt(tot*1000)}${termine?'':' (en cours)'}`:'';
+ // état du nœud choisi
+ if(sel!=null&&noeuds[sel])rendreEtat(noeuds[sel]);
+ const f=fin||{},etat=etatFinal||{};
+ const plan=f.plan??etat.plan;
+ const refl=(f.etapes||etat.etapes||[]).find(x=>x.type==='reflexion');
+ $('compris').innerHTML=plan?`<span class="badge">demande comprise par le modèle</span> ${esc(plan.demande_comprise)} <span class="mut">(intention : ${esc(plan.intention)})</span>`
+   :(refl?`<span class="badge">analyse libre (plan en échec)</span> ${esc(refl.texte)}`:(fin?'—':'…'));
+ $('plan').textContent=plan?J(plan):'—';
+ // commandes
+ const etapes=f.etapes||etat.etapes||[];
+ const vus=new Set();const cm=etapes.filter(x=>{if(x.type!=='appel_outil')return false;const k=JSON.stringify(x.args);if(vus.has(k))return false;vus.add(k);return true});
+ const lot=f.lot||etat.lot||[];
+ $('cmds').innerHTML=cm.length?cm.map(x=>`<pre>${esc(J(x.args))}</pre>${x.direct?'<span class="mut">écrites par le code à partir du plan, sans appel au modèle</span>':'<span class="mut">proposées par le modèle</span>'}`).join(''):(fin?'Aucune commande proposée.':'—');
+ // guard
+ const vd=f.verdicts||etat.verdicts||[];
+ $('guard').innerHTML=vd.length?vd.map(v=>`<details open><summary>${esc(v.verdict||v.status||v.decision||'verdict')} ${v.device_id?'· '+esc(v.device_id):''}</summary><pre>${esc(J(v))}</pre></details>`).join(''):(fin?'Le Guard n\'a rien eu à juger (aucune commande).':'—');
+ // mqtt
+ const dernier={};const mq=ev.filter(e=>{if(e.kind!=='mqtt')return false;const p=JSON.stringify(e.payload);if(!e.commande&&dernier[e.topic]===p)return false;dernier[e.topic]=p;return true});
+ $('mqtt').innerHTML=mq.length?`<table>${mq.map(m=>`<tr><td>${new Date(m.t*1000).toLocaleTimeString()}</td><td>${m.commande?'<b>commande</b>':'état'}</td><td>${esc(m.topic)}</td><td><pre>${esc(typeof m.payload==='string'?m.payload:JSON.stringify(m.payload))}</pre></td></tr>`).join('')}</table>`:(termine?'Aucun message publié.':'—');
+ // maison
+ if(dem){const ap=maisonApres?maisonApres.maison:null,av=dem.maison;
+  $('maison').innerHTML=`<table><tr><th>Appareil</th><th>Avant</th><th>Après</th></tr>${Object.keys(av).map(id=>{const a=JSON.stringify(av[id].etat),b=ap?JSON.stringify(ap[id]?.etat):'…';return `<tr class="${ap&&a!==b?'diff':''}"><td>${esc(av[id].nom||id)}</td><td>${esc(a)}</td><td>${esc(b)}</td></tr>`}).join('')}</table>`}
+ // réponse
+ const rep=f.message_final;
+ $('reponse').innerHTML=fin?`<b>${esc(rep||'—')}</b> <span class="badge ${fin.statut==='completed'?'ok':'ko'}">${esc(fin.statut)}</span>`:'…';
+ if(termine){clearInterval(tick);es&&es.close();histo()}
+}
+function rendreEtat(n){
+ $('titreEtat').textContent=`État LangGraph après « ${n.noeud} »${n.chemin.length?' (dans '+n.chemin.join('/')+')':''}`;
+ if(!n.apres){$('etat').innerHTML='<span class="att">Ce nœud n\'a pas encore rendu son état.</span>';return}
+ const av=n.avant||{};
+ $('etat').innerHTML=`<div class="mut">Champs surlignés = modifiés par ce nœud : ${n.champs.map(esc).join(', ')||'aucun'}.</div>`+
+  Object.keys(n.apres).map(k=>{
+   const ch=n.champs.includes(k);
+   let corps;
+   if(k==='messages'){const nb=(av.messages||[]).length;corps=n.apres.messages.map((m,i)=>`<div class="msg ${i>=nb?'nv':''}"><b>${esc(m.type)}</b> ${esc(typeof m.content==='string'?m.content:J(m.content))}${m.tool_calls?.length?'<pre>'+esc(J(m.tool_calls))+'</pre>':''}</div>`).join('')}
+   else corps=`<pre>${esc(J(n.apres[k]))}</pre>`+(ch&&av[k]!==undefined?`<details><summary>valeur d'avant</summary><pre>${esc(J(av[k]))}</pre></details>`:'');
+   return `<details class="${ch?'chg':''}" ${ch?'open':''}><summary>${esc(k)}${ch?' · modifié':''}</summary>${corps}</details>`}).join('')+
+  `<details><summary>Ce que le nœud a renvoyé (le changement brut)</summary><pre>${esc(J(n.maj))}</pre></details>`;
+}
+init();
+</script></body></html>

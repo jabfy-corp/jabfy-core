@@ -9,12 +9,14 @@ networks:
 services:
   mosquitto:
     image: eclipse-mosquitto:2
+    restart: unless-stopped
     networks: [live]
     ports: ["127.0.0.1:1896:1883"]
     volumes: ["./mosquitto.conf:/mosquitto/config/mosquitto.conf:ro"]
   core:
     build: ..
     image: jabfy-live-core:latest
+    restart: unless-stopped
     network_mode: host
     depends_on: [mosquitto]
     environment:
@@ -29,6 +31,7 @@ services:
     command: ["uvicorn", "app.main:app", "--host", "172.31.96.1", "--port", "8086"]
   jabfy-sim:
     image: jabfy-simulation-jabfy-sim:latest
+    restart: unless-stopped
     networks: [live]
     depends_on: [mosquitto]
     ports: ["127.0.0.1:8096:8080"]
