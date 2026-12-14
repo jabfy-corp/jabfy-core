@@ -24,11 +24,8 @@ services:
       JABFY_PORT: "8086"
       JABFY_SIMULATION_URL: http://127.0.0.1:8096
       JABFY_MQTT_BROKER: 127.0.0.1:1896
-      JABFY_AGENT_MODE: graphe
       JABFY_LLM_BASE_URL: http://localhost:7000/v1
-      JABFY_LLM_PRIORITY: auto
       JABFY_ALLOWED_ORIGINS: "*"
-      JABFY_PLAN_ACTIF: "1"
       JABFY_REFLEXION: faible
     command: ["uvicorn", "app.main:app", "--host", "172.31.96.1", "--port", "8086"]
   jabfy-sim:

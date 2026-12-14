@@ -70,14 +70,10 @@ def create_app() -> FastAPI:
     orchestrator = ActionOrchestrator(
         runtime, journal,
         fetch_context=lambda: application.state.simulation_client.fetch_context(),
-        llm_client=lambda: application.state.llm_client,
-        llm_timeout=settings.llm_timeout,
         headless_model=settings.headless_model,
         cooldown=settings.headless_cooldown,
-        agent_mode=settings.agent_mode,
         agent_model=lambda name: creer_modele(
-            name, settings.llm_base_url, settings.llm_api_key or "none", settings.llm_timeout,
-            priorite=settings.llm_priority),
+            name, settings.llm_base_url, settings.llm_api_key or "none", settings.llm_timeout),
         observer=observer,
     )
     orchestrator.attach()

@@ -2,7 +2,6 @@
 the guard subgraph is what publishes it."""
 import json
 import os
-from datetime import datetime
 from typing import Any, Callable
 
 from langchain_core.tools import StructuredTool, tool
@@ -23,20 +22,11 @@ REFLEXION = {
 }
 
 
-def priorite_du_moment(consigne: str, heure: int | None = None) -> str:
-    """AgentOS queue priority: "auto" is fond by day (7h-22h) and idle by night, anything else is used as given."""
-    if consigne != "auto":
-        return consigne
-    heure = datetime.now().hour if heure is None else heure
-    return "fond" if 7 <= heure < 22 else "idle"
-
-
 def creer_modele(modele: str = MODELE_DEFAUT, base_url: str = OLLAMA_URL, api_key: str = "ollama",
-                 timeout: float | None = None, priorite: str = ""):
-    en_tetes = {"X-Task-Priority": priorite_du_moment(priorite)} if priorite else None
+                 timeout: float | None = None):
     extra = REFLEXION[os.getenv("JABFY_REFLEXION")] if os.getenv("JABFY_REFLEXION") else None
     return ChatOpenAI(model=modele, base_url=base_url, api_key=api_key, temperature=0, timeout=timeout,
-                      default_headers=en_tetes, extra_body=extra)
+                      extra_body=extra)
 
 
 class Commande(BaseModel):
@@ -78,14 +68,15 @@ def creer_outils(contexte: SimulationContext,
         return f"Appareil inconnu : {device_id}. Appareils existants : {', '.join(appareils)}."
 
     @tool
-    def lister_pieces_et_appareils() -> str:
-        """Liste les pièces de la maison et les appareils de chacune (id, type)."""
-        return _json({
-            "revision": contexte.revision,
-            "pieces": [{"id": room.id, "nom": room.name,
-                        "appareils": [{"id": d.id, "type": d.type} for d in contexte.devices
-                                      if d.room_id == room.id]} for room in contexte.home.rooms],
-        })
+    def lister_pieces() -> str:
+        """Liste les pièces de la maison : id et nom."""
+        return _json([{"id": room.id, "nom": room.name} for room in contexte.home.rooms])
+
+    @tool
+    def lister_appareils() -> str:
+        """Liste tous les appareils de la maison : id, nom, type et pièce."""
+        return _json([{"id": d.id, "nom": d.name, "type": d.type, "piece": d.room_id}
+                      for d in contexte.devices])
 
     @tool
     def lire_etat_appareil(device_id: str) -> str:
@@ -143,5 +134,5 @@ def creer_outils(contexte: SimulationContext,
                      "Chaque commande passe une vérification de sécurité qui peut la refuser : "
                      "le résultat te dit ce qui a été exécuté ou refusé, avec la raison."),
     )
-    return [lister_pieces_et_appareils, lire_etat_appareil, lire_capteurs_piece,
+    return [lister_pieces, lister_appareils, lire_etat_appareil, lire_capteurs_piece,
             lister_appareils_piece, lire_etats, lire_capacites_appareil], outil_commander

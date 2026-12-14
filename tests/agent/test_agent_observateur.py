@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from jabfy_bus.config import load_config  # noqa: E402
 from langchain_core.messages import AIMessage  # noqa: E402
 
-from app.agent.outils import creer_modele, priorite_du_moment  # noqa: E402
+from app.agent.outils import creer_modele  # noqa: E402
 from app.core.action_orchestrator import ActionOrchestrator, Job  # noqa: E402
 from app.core.bus_runtime import BusRuntime  # noqa: E402
 from app.core.config import DEFAULT_BUS_CONFIG  # noqa: E402
@@ -27,8 +27,8 @@ def run_observed(responses):
     observer = RunObserver()
     model = ScriptedModel(responses=[AIMessage(content="Je réfléchis."), *responses])
     orchestrator = ActionOrchestrator(
-        runtime, journal, fetch_context=home, llm_client=lambda: None, llm_timeout=5,
-        agent_mode="graphe", agent_model=lambda name: model, observer=observer,
+        runtime, journal, fetch_context=home,
+        agent_model=lambda name: model, observer=observer,
     )
     journal.create("r1", source="prompt", model="m", request="x")
     asyncio.run(orchestrator._run(Job("r1", "m", "Allume le salon")))
@@ -51,20 +51,6 @@ def test_every_started_task_ends():
     debuts = {e["tache"] for e in events if e["kind"] == "tache_debut"}
     fins = {e["tache"] for e in events if e["kind"] == "tache_fin"}
     assert debuts == fins
-
-
-def test_priority_by_day_and_night():
-    assert priorite_du_moment("auto", 12) == "fond"
-    assert priorite_du_moment("auto", 2) == "idle"
-    assert priorite_du_moment("auto", 22) == "idle"
-    assert priorite_du_moment("fond", 2) == "fond"
-
-
-def test_model_sends_priority_header_only_when_asked():
-    avec = creer_modele("m", "http://x/v1", "k", priorite="auto")
-    sans = creer_modele("m", "http://x/v1", "k")
-    assert "X-Task-Priority" in avec.default_headers
-    assert "X-Task-Priority" not in (sans.default_headers or {})
 
 
 def test_l_etat_reconstruit_suit_l_etat_final_du_graphe():

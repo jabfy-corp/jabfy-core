@@ -56,7 +56,8 @@ Who calls the tools:
 
 | Tool | Does |
 |---|---|
-| `lister_pieces_et_appareils` | Rooms of the house and the devices (id, type) of each. |
+| `lister_pieces` | Rooms of the house: id and name. |
+| `lister_appareils` | All devices: id, name, type and room. |
 | `lister_appareils_piece` | Devices of one room: name and id only, never state. |
 | `lire_etat_appareil` | Current state of one device. |
 | `lire_etats` | Current state of several devices in one call. |
@@ -82,11 +83,8 @@ Reads are sanitized and use the live state when available, the run-start snapsho
 
 | Variable | Effect |
 |---|---|
-| `JABFY_AGENT_MODE` | `graphe` enables this agent; default `oneshot`. |
-| `JABFY_LLM_BASE_URL` | OpenAI-compatible endpoint; the demo stack points at AgentOS (`http://localhost:7000/v1`). The model name comes from the `model` field of the request. |
-| `JABFY_LLM_PRIORITY` | AgentOS queue priority header; `auto` = `fond` from 7:00 to 22:00, `idle` otherwise. |
+| `JABFY_LLM_BASE_URL` | OpenAI-compatible endpoint; the demo stack points at AgentOS (`http://localhost:7000/v1`). The model name comes from the `model` field of the request; AgentOS derives the queue priority from that name (`agent-fond`, `agent-idle`), so JABFY has no priority setting. |
 | `JABFY_REFLEXION` | Thinking limit sent to the model: `0` (none), `faible` (64 tokens, used in the demo), `moyen` (256). Unset: nothing sent. |
-| `JABFY_PLAN_ACTIF` | Set to `1` in `live/compose.yml`. In `app/` the plan is on by default (`plan_actif=True` in `construire_graphe`) and this variable is not read; it only matters to the bench stack. |
 
 ## Bench results
 
