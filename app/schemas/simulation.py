@@ -86,6 +86,7 @@ class ProposalRequest(BaseModel):
 
     model: str = Field(min_length=1)
     prompt: str = Field(min_length=1)
+    conversation_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]{1,64}$")
 
 
 MAX_SEQUENCE_MS = 60_000

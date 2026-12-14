@@ -100,6 +100,10 @@ curl -X POST http://localhost:8000/prompt \
 
 HTTP 202. The run is processed in the background.
 
+Optional `conversation_id` (letters, digits and `-`, 64 at most): runs sent with the same value share one
+LangGraph thread, so a follow-up (« oui ») sees the earlier messages and the question the agent asked.
+Without it, every prompt is a new conversation.
+
 ### `GET /prompts/{prompt_id}`
 
 ```json
