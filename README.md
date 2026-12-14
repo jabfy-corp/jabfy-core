@@ -37,6 +37,29 @@ The main modules are:
 - `app/simulation`: legacy device registry and live simulator discovery/proposals
 - `tests`: focused unit tests for deterministic behavior
 
+## Agent et conversation (état au 14/12/2026)
+
+Chaque demande passe par l'agent LangGraph (`app/agent`, voir son README) : le
+modèle propose un plan, le code trouve l'appareil, écrit et vérifie la commande,
+et le Guard reste le seul à publier sur le bus.
+
+- **Plusieurs tours** : `conversation_id` dans `POST /prompt` garde le fil. Un
+  appareil retenu au tour précédent lève l'ambiguïté du suivant (« la lampe »),
+  et « oui » est lu avec la question posée juste avant.
+- **Valeur et unité** : « 50 % » ou « 21 °C » est lu comme un nombre quand
+  l'unité est déjà connue, sans redemander la valeur.
+- **Réflexion** : `reflexion` par message et évènements `pensee` sur
+  `POST /prompt/stream`.
+- **Fiches d'appareil** (`app/devices`, `config/devices`) : droits (autonome,
+  confirmer, jamais) transformés en règles du Guard, prises qui mesurent,
+  création d'une fiche depuis le manuel avec essai réel avant activation
+  (brouillons dans `config/devices/brouillons`).
+- **Banc de l'agent** (`bench/agent`) : juge par code, mode itération (ne rejoue
+  que les cas jamais joués ou déjà ratés).
+
+Détail : [docs/fonctionnement.md](docs/fonctionnement.md) et
+[docs/bus-integration.md](docs/bus-integration.md).
+
 ## Installation
 
 Python 3.11 or newer, one reachable model backend and a sibling `jabfy-bus`
