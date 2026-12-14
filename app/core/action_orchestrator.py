@@ -37,6 +37,7 @@ class Job:
     run_id: str
     model: str
     message: str
+    conversation_id: str | None = None
 
 
 class ActionOrchestrator:
@@ -98,7 +99,7 @@ class ActionOrchestrator:
             model, prompt = message.raw.get("model"), message.raw.get("prompt")
             self._journal.create(message.message_id, source="prompt", model=model, request=prompt)
             self._observe(message.message_id, "en_file", model=model, prompt=prompt)
-            self._enqueue(Job(message.message_id, model, prompt))
+            self._enqueue(Job(message.message_id, model, prompt, message.raw.get("conversation_id")))
         elif message.entity is not None and message.entity.domain == SENSOR_DOMAIN:
             self._on_sensor(message)
 
@@ -150,7 +151,7 @@ class ActionOrchestrator:
         graph = construire_graphe(self._agent_model(job.model), self.bus, context, self._checkpointer,
                                   journal=self._journal, contexte_courant=self._fetch_context)
         self._journal.update(job.run_id, status="running")
-        config = config_run(job.run_id)
+        config = config_run(job.run_id, job.conversation_id)
         entree = {"messages": [HumanMessage(sanitize_text(job.message, MAX_MESSAGE_LENGTH, multiline=True))]}
         self._suivis[job.run_id] = SuiviEtat(entree)
         self._observe(job.run_id, "debut", model=job.model, etat=self._suivis[job.run_id].etat())

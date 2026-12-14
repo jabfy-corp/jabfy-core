@@ -16,8 +16,10 @@ BUDGET_APPELS = 8
 RECURSION_LIMIT = 40
 
 
-def config_run(run_id: str) -> dict:
-    return {"configurable": {"thread_id": run_id, "run_id": run_id}, "recursion_limit": RECURSION_LIMIT}
+def config_run(run_id: str, conversation_id: str | None = None) -> dict:
+    """One run per message; the conversation is the checkpointer thread, so a follow-up sees the earlier turns."""
+    return {"configurable": {"thread_id": conversation_id or run_id, "run_id": run_id},
+            "recursion_limit": RECURSION_LIMIT}
 
 
 def construire_graphe(modele, bus, contexte, checkpointer=None, *, journal=None,
