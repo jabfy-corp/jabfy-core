@@ -5,8 +5,10 @@ import time
 from jabfy_bus.config import load_config
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
 from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
+from langchain_core.runnables import RunnableLambda
 from langgraph.checkpoint.memory import InMemorySaver
 
+from app.agent.plan import Plan
 from app.agent.graphe import config_run, construire_graphe
 from app.core.bus_runtime import BusRuntime
 from app.core.config import DEFAULT_BUS_CONFIG
@@ -17,14 +19,18 @@ OUTILS_ERREUR = ("Appareil inconnu", "Pièce inconnue", "Error", "Erreur")
 
 
 class ModeleScripte(FakeMessagesListChatModel):
+    plan: dict | None = None
+
     def bind_tools(self, tools, **kwargs):
         return self
 
     def with_structured_output(self, schema, **kwargs):
+        if self.plan is not None and schema is Plan:
+            return RunnableLambda(lambda _: Plan.model_validate(self.plan))
         raise NotImplementedError
 
 
-def modele_reference(etapes):
+def modele_reference(etapes, plan=None):
     """etapes : liste de str (réponse finale) ou de {outil: args} ; commander accepte une liste de commandes."""
     messages = [AIMessage(content="Je réfléchis.")]
     for i, etape in enumerate(etapes):
@@ -36,7 +42,7 @@ def modele_reference(etapes):
             args = {"explication": "lot", "commandes": [
                 {"params": {}, "delay_ms": 0, **c} for c in args]}
         messages.append(AIMessage(content="", tool_calls=[{"name": nom, "id": f"c{i}", "args": args}]))
-    return ModeleScripte(responses=messages)
+    return ModeleScripte(responses=messages, plan=plan)
 
 
 class Env:

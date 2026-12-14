@@ -136,7 +136,8 @@ class EnvReel:
         self.journal.create("run", source="banc", model="banc", request="x")
         self.runtime.bus.subscribe("command.requested", self.requetes.append)
         self.graphe = construire_graphe(modele, self.runtime.bus, self.contexte, InMemorySaver(),
-                                        journal=self.journal, budget_appels=budget)
+                                        journal=self.journal, budget_appels=budget,
+                                        plan_actif=os.getenv("JABFY_PLAN_ACTIF", "1") != "0")
         return self
 
     @property

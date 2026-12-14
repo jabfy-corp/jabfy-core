@@ -103,3 +103,18 @@ def etat_atteint(plan: Plan, contexte, echelles: dict[str, int]) -> list[Apparei
             return None
         lectures.append(_entree_etat(appareil, cle, appareil.state[cle], echelles))
     return lectures
+
+
+class Parametre(BaseModel):
+    nom: str = Field(description="Nom exact du paramètre, tel qu'il figure dans le schéma.")
+    valeur: str = Field(description="Valeur du paramètre, écrite en texte (nombre, vrai/faux ou mot de la liste permise).")
+
+
+class PropositionCible(BaseModel):
+    device_id: str
+    action: str
+    parametres: list[Parametre] = Field(default_factory=list)
+
+
+class Proposition(BaseModel):
+    propositions: list[PropositionCible] = Field(default_factory=list)
