@@ -6,10 +6,11 @@ from collections import OrderedDict
 from typing import Any
 
 import copy
-import operator
 
 from langchain_core.messages import BaseMessage
 from langgraph.graph.message import add_messages
+
+from app.agent.etat import etapes_du_tour
 
 
 def jsonable(value: Any) -> Any:
@@ -48,7 +49,7 @@ class RunObserver:
         return bool(events) and events[-1]["kind"] == "fin"
 
 
-_REDUCTEURS = {"messages": add_messages, "etapes": operator.add}
+_REDUCTEURS = {"messages": add_messages, "etapes": etapes_du_tour}
 
 
 class SuiviEtat:
