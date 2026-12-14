@@ -30,9 +30,10 @@ def test_luminosite_a_50_pour_cent_envoyee_par_le_code_sans_appel_llm_dans_agir(
 
 def test_valeur_ecrite_avec_son_unite_est_lue_comme_un_nombre(monkeypatch):
     """Voice page 14/12: qwen4 wrote valeur « 50 % » (unite « % »), float() refused it and the agent asked
-    « Quelle valeur voulez-vous … de 0 à 100 % ? » although 50 % was said."""
+    « Quelle valeur voulez-vous … de 0 à 100 % ? » although 50 % was said. The plan schema now only lets the
+    model write a number."""
     run, state = direct(monkeypatch, "Je veux allumer la lampe de la chambre à 50%.",
-                        [cible("lamp_chambre", "set_brightness", "50 %", "%")])
+                        [cible("lamp_chambre", "set_brightness", 50.0, "%")])
     assert [(r.command["action"], r.command["params"]) for r in run.requests] == [("set_brightness", {"brightness": 127})]
     assert ReponseAgent.model_validate(state["reponse"]).statut == "fait"
 

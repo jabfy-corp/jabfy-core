@@ -13,7 +13,8 @@ import test_agent_react  # noqa: E402
 from test_agent_conversion import DIMMER  # noqa: E402
 from test_agent_react import Run, SimulationContext, commander, device  # noqa: E402
 
-from app.agent.plan import Cible, Plan, valider_plan  # noqa: E402
+from app.agent.plan import Cible, Plan, PlanModele, valider_plan  # noqa: E402
+from bench.agent.env import sortie_plan  # noqa: E402
 from app.agent.reponse import ReponseAgent, SortieModele  # noqa: E402
 
 
@@ -22,12 +23,12 @@ class ModelePlan(test_agent_react.ScriptedModel):
     sortie: object = None
 
     def with_structured_output(self, schema, **kwargs):
-        valeur = self.plan if schema is Plan else self.sortie
+        valeur = self.plan if issubclass(schema, PlanModele) else self.sortie
 
         def produire(_):
             if isinstance(valeur, Exception):
                 raise valeur
-            return valeur
+            return sortie_plan(schema, valeur) if issubclass(schema, PlanModele) else valeur
         return RunnableLambda(produire)
 
 
@@ -137,7 +138,7 @@ def test_etat_different_la_commande_part(monkeypatch):
 
 
 def test_lecture_passe_par_les_outils(monkeypatch):
-    run, state = lancer(monkeypatch, plan("lire", [cible("lamp_1", "clignoter")]),
+    run, state = lancer(monkeypatch, plan("lire", [cible("lamp_1", "unlock")]),
                         reponses=[test_agent_react.appel("lire_etat_appareil", {"device_id": "lamp_1"}),
                                   AIMessage(content="Éteinte.")])
     assert ReponseAgent.model_validate(state["reponse"]).statut == "info" and run.requests == []
@@ -190,7 +191,7 @@ class ModeleEspion(test_agent_react.ScriptedModel):
         return super()._generate(messages, *args, **kwargs)
 
     def with_structured_output(self, schema, **kwargs):
-        valeur = self.plan if schema is Plan else self.sortie
+        valeur = sortie_plan(schema, self.plan) if issubclass(schema, PlanModele) else self.sortie
         return RunnableLambda(lambda _: valeur)
 
 
@@ -201,7 +202,7 @@ def test_les_cibles_du_plan_sont_dans_la_note_de_agir():
 
 
 def test_plan_vise_lamp_1_mais_agir_tente_lamp_2_rien_n_est_envoye_et_une_question_est_posee(monkeypatch):
-    run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_on"), cible("lamp_1", "clignoter")]),
+    run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_on"), cible("lamp_1", "unlock")]),
                         reponses=[commander(("lamp_2", "turn_on")), AIMessage(content="lamp_2 allumée.")],
                         sortie=SortieModele(message="lamp_2 allumée.", question=None))
     assert run.sent == [] and run.requests == []
@@ -211,7 +212,7 @@ def test_plan_vise_lamp_1_mais_agir_tente_lamp_2_rien_n_est_envoye_et_une_questi
 
 
 def test_action_hors_plan_sur_le_bon_appareil_n_est_pas_envoyee(monkeypatch):
-    run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_on"), cible("lamp_1", "clignoter")]),
+    run, state = lancer(monkeypatch, plan("commander", [cible("lamp_1", "turn_on"), cible("lamp_1", "unlock")]),
                         reponses=[commander(("lamp_1", "turn_off"))])
     assert run.sent == [] and ReponseAgent.model_validate(state["reponse"]).statut == "question"
 

@@ -13,7 +13,8 @@ from test_agent_lecture_plusieurs import maison_salon
 from test_agent_plan import cible, plan
 
 from app.agent.graphe import config_run
-from app.agent.plan import Plan
+from app.agent.plan import Plan, PlanModele
+from bench.agent.env import sortie_plan
 from app.agent.reponse import ReponseAgent, SortieModele
 from app.core.action_orchestrator import ActionOrchestrator, Job
 from app.core.bus_runtime import BusRuntime
@@ -34,9 +35,9 @@ class ModeleTours(test_agent_react.ScriptedModel):
 
     def with_structured_output(self, schema, **kwargs):
         def produire(entree):
-            if schema is Plan:
+            if issubclass(schema, PlanModele):
                 self.vus_plan.append(entree)
-                return self.plans.pop(0)
+                return sortie_plan(schema, self.plans.pop(0))
             self.vus_sortie.append(entree)
             return self.sortie
         return RunnableLambda(produire)

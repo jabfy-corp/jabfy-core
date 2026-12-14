@@ -27,14 +27,16 @@ PROMPT_PARAMETRES = (
 )
 
 PROMPT_PLAN = (
-    "Analyse la demande de l'habitant et rends un plan : intention (commander, lire, decrire, preciser, hors_maison), "
-    "demande_comprise, cibles avec le device_id exact de l'inventaire, l'action et la valeur demandée avec son unité "
-    "(luminosité en %, température en °C). Ne calcule aucune valeur. Une question sur la maison elle-même (ses pièces, "
-    "les appareils d'une pièce, où se trouve un appareil) est intention decrire, cibles []. Une question sur un état (quelle température, "
-    "est-ce fermé, est-ce allumé) est une lecture : intention lire, action lire_etat, jamais une commande. "
-    "Dans une demande qui mêle un ordre et une question, la question est une cible lire_etat. preciser seulement si la demande est ambiguë, "
-    "avec une question courte. Si l'habitant demande d'attendre entre deux ordres, mets la pause en millisecondes "
-    "dans attente_ms de la cible qui suit la pause."
+    "Analyse la demande de l'habitant et rends un plan : suite (agir, decrire, preciser, hors_maison), "
+    "demande_comprise, etapes, constat, question. Avec agir, mets une étape par appareil et par action, dans l'ordre "
+    "de la demande : le device_id exact de l'inventaire, l'action de l'inventaire et la valeur demandée en nombre avec "
+    "son unité (luminosité en %, température en °C). Ne calcule aucune valeur. Une question sur un état (quelle "
+    "température, est-ce fermé, est-ce allumé) est une étape lire_etat, jamais une commande ; une demande qui mêle des "
+    "ordres et des questions garde toutes ses étapes. Une question sur la maison elle-même (ses pièces, les appareils "
+    "d'une pièce, où se trouve un appareil) est decrire, etapes []. preciser seulement si la demande est ambiguë, avec "
+    "une question courte. Si une partie de la demande vise un appareil absent de l'inventaire ou un service que la "
+    "maison n'a pas (météo, courses...), dis-le en une phrase dans constat, sinon null. Si l'habitant demande "
+    "d'attendre entre deux ordres, mets la pause en millisecondes dans attente_ms de l'étape qui suit la pause."
 )
 
 

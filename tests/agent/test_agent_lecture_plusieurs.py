@@ -65,5 +65,5 @@ def test_lecture_dont_aucun_candidat_n_a_la_mesure_demande_toujours_de_preciser(
 
 def test_une_commande_ambigue_demande_toujours(monkeypatch):
     run, state, reponse = lire(monkeypatch, "mets le salon a 20 degres", maison_salon(),
-                               [cible("salon_thermostat", "set_temperature", 20, "°C")], "commander")
+                               [cible("salon_thermostat", "turn_on")], "commander")
     assert run.requests == [] and reponse.statut == "question"

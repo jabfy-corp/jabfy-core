@@ -9,7 +9,7 @@ import test_agent_plan  # noqa: E402
 from test_agent_plan import ModelePlan, cible, lancer, plan  # noqa: E402
 from test_agent_react import appel, commander  # noqa: E402
 
-from app.agent.plan import Plan  # noqa: E402
+from app.agent.plan import Plan, PlanModele  # noqa: E402
 from app.agent.reponse import ReponseAgent  # noqa: E402
 from bench.agent.maison import maison as maison_banc  # noqa: E402
 
@@ -69,7 +69,7 @@ ENTREES_FINALES: list = []
 
 class ModeleFinalNote(ModelePlan):
     def with_structured_output(self, schema, **kwargs):
-        if schema is Plan:
+        if issubclass(schema, PlanModele):
             return super().with_structured_output(schema, **kwargs)
         return RunnableLambda(lambda entree: ENTREES_FINALES.append(entree[-1].content))
 

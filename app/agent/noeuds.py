@@ -17,7 +17,7 @@ from app.agent.inventaire import nom_court
 from app.devices.fiche import DOSSIER_FICHES, charger_fiches
 from app.agent.guard import INVALIDE, REFUSEE, EXECUTEE, ECHEC, identifiant_run
 from app.agent.outils import LotDeCommandes
-from app.agent.plan import MESSAGE_INTROUVABLE, Proposition, QUESTION_PRECISER, QUESTION_REFORMULER, Plan, cibles_lecture, etat_atteint, lecture_seule, valider_plan
+from app.agent.plan import MESSAGE_INTROUVABLE, Proposition, QUESTION_PRECISER, QUESTION_REFORMULER, Plan, cibles_lecture, etat_atteint, lecture_seule, schema_plan, valider_plan, vers_plan
 from app.agent.prompt import PROMPT_FINAL, PROMPT_PARAMETRES, PROMPT_PLAN, PROMPT_REFLEXION, construire_prompt
 from app.agent.trouver import resoudre, sans_appareil, trouver_appareil
 from app.agent.reponse import (ReponseAgent, SortieModele, brouillon, completer, construire_appareils, lecture_fidele,
@@ -161,6 +161,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
     echelles = _echelles_luminosite(contexte)
     appareils = {device.id: device for device in contexte.devices}
     pourcentages: dict[tuple[str, int], float] = {}
+    plan_maison = schema_plan([action.action for device in contexte.devices for action in device.actions])
 
     def contexte_noeud(state: MessagesState) -> dict:
         """Every turn starts clean; only the messages, the question the agent last asked and the devices the
@@ -202,12 +203,13 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
 
     async def _plan_modele(messages: list) -> Plan | None:
         try:
-            sortie = await modele.with_structured_output(Plan).ainvoke(
+            sortie = await modele.with_structured_output(plan_maison).ainvoke(
                 [SystemMessage(content=prompt + "\n\n" + PROMPT_PLAN)] + messages)
-            sortie = sortie if isinstance(sortie, Plan) else Plan.model_validate(sortie)
+            sortie = sortie if isinstance(sortie, plan_maison) else plan_maison.model_validate(sortie)
         except ERREURS_SCHEMA:
             return None
-        return sortie
+        plan = vers_plan(sortie)
+        return plan.model_copy(update={"constat": sanitize_text(plan.constat) if plan.constat else None})
 
     async def reflechir(state: MessagesState) -> dict:
         plan = await _plan_modele(state["messages"]) if plan_actif else None
@@ -366,11 +368,13 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
             statut, graphe, message, question = "info", "no_action", phrase_lecture(fiches), None
         elif plan.intention == "preciser":
             fiches, graphe, question = [], "no_action", plan.question
-            statut, message = (("incompris", MESSAGE_INTROUVABLE) if question == QUESTION_REFORMULER
-                               else ("question", "J'ai besoin d'une précision."))
+            introuvable = question == QUESTION_REFORMULER
+            statut = "incompris" if introuvable else "question"
+            message = " ".join(p for p in (MESSAGE_INTROUVABLE if introuvable else None, plan.constat) if p) \
+                or "J'ai besoin d'une précision."
         elif plan.intention == "hors_maison":
             fiches, graphe, question, statut = [], "no_action", None, "hors_maison"
-            modele_sortie = await _sortie_modele(modele, demande_du_tour(state), "", [])
+            modele_sortie = await _sortie_modele(modele, demande_du_tour(state), plan.constat or "", [])
             message = modele_sortie.message if modele_sortie else phrase_type(statut, [])
         else:
             return None
@@ -441,6 +445,9 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
             brouillon_modele = " ".join(p for p in (phrase_lecture(lues), phrase_type(statut, fiches)) if p)
         message = phrase_lot_interrompu(fiches) if interrompu else completer(
             brouillon_modele.strip() or phrase_type(statut, fiches), fiches, phrase_type(statut, fiches))
+        constat = (state.get("plan") or {}).get("constat")
+        if constat and constat not in message:
+            message = f"{message} {constat}"
         reponse = ReponseAgent(statut=statut, message=message, appareils=fiches, question=question)
         sortie["reponse"] = reponse.model_dump()
         texte = f"{message} {question}" if question else message

@@ -12,7 +12,8 @@ import test_agent_react  # noqa: E402
 from test_agent_plan import cible, plan  # noqa: E402
 from test_agent_react import POWER, Run, device  # noqa: E402
 
-from app.agent.plan import Parametre, Plan, Proposition, PropositionCible  # noqa: E402
+from app.agent.plan import Parametre, Plan, PlanModele, Proposition, PropositionCible  # noqa: E402
+from bench.agent.env import sortie_plan  # noqa: E402
 from app.agent.reponse import ReponseAgent  # noqa: E402
 from app.schemas.simulation import SimulationContext  # noqa: E402
 
@@ -39,8 +40,8 @@ class Modele(test_agent_react.ScriptedModel):
 
     def with_structured_output(self, schema, **kwargs):
         def produire(_):
-            if schema is Plan:
-                return self.plan
+            if issubclass(schema, PlanModele):
+                return sortie_plan(schema, self.plan)
             if schema is Proposition:
                 self.appels_proposition += 1
                 return self.proposition
