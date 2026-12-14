@@ -36,6 +36,7 @@ class Job:
     run_id: str
     model: str
     message: str
+    conversation_id: str | None = None
 
 
 class ActionOrchestrator:
@@ -93,7 +94,7 @@ class ActionOrchestrator:
         if message.message_type == MessageType.USER_SITUATION.value:
             model, prompt = message.raw.get("model"), message.raw.get("prompt")
             self._journal.create(message.message_id, source="prompt", model=model, request=prompt)
-            self._enqueue(Job(message.message_id, model, prompt))
+            self._enqueue(Job(message.message_id, model, prompt, message.raw.get("conversation_id")))
         elif message.entity is not None and message.entity.domain == SENSOR_DOMAIN:
             self._on_sensor(message)
 
@@ -147,7 +148,7 @@ class ActionOrchestrator:
         try:
             state = await graph.ainvoke(
                 {"messages": [HumanMessage(sanitize_text(job.message, MAX_MESSAGE_LENGTH, multiline=True))]},
-                config_run(job.run_id),
+                config_run(job.run_id, job.conversation_id),
             )
         except OpenAIError:
             self._journal.update(job.run_id, status="failed", error="The model backend is unavailable.")

@@ -16,7 +16,7 @@ from app.agent.guard import INVALIDE, REFUSEE, EXECUTEE, ECHEC, identifiant_run
 from app.agent.outils import LotDeCommandes
 from app.agent.plan import MESSAGE_INTROUVABLE, QUESTION_PRECISER, QUESTION_REFORMULER, Plan, cibles_lecture, etat_atteint, lecture_seule, valider_plan
 from app.agent.prompt import PROMPT_FINAL, PROMPT_PLAN, PROMPT_REFLEXION, construire_prompt
-from app.agent.trouver import resoudre, trouver_appareil
+from app.agent.trouver import resoudre, sans_appareil, trouver_appareil
 from app.agent.reponse import (ReponseAgent, SortieModele, brouillon, completer, construire_appareils, lecture_fidele,
                                phrase_lecture, phrase_lot_interrompu, phrase_type, statut_depuis_code, non_tentees)
 from app.core.guard import SOURCE
@@ -33,6 +33,10 @@ def _depuis_dernier_humain(messages: list) -> list:
         if isinstance(messages[index], HumanMessage):
             return messages[index + 1:]
     return messages
+
+
+def _derniere_demande(state: MessagesState) -> str:
+    return str(next((m.content for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), ""))
 
 
 def _signature(appel: dict) -> str:
@@ -91,12 +95,11 @@ def _entree_agir(prompt: str, messages: list, plan: dict | None = None) -> list:
     return [SystemMessage(content=prompt + note)] + [m for m in messages if getattr(m, "name", None) != NOM_REFLEXION]
 
 
-async def _sortie_modele(modele, messages: list, brouillon_modele: str, fiches: list,
+async def _sortie_modele(modele, demande: str, brouillon_modele: str, fiches: list,
                          resultats: list[str] = ()) -> SortieModele | None:
     """One schema-constrained call; any non-conforming output returns None and the draft is used."""
     faits = json.dumps([f.model_dump(include={"nom", "grandeur", "valeur", "unite", "resultat", "raison"})
                         for f in fiches], ensure_ascii=False)
-    demande = next((m.content for m in reversed(messages) if isinstance(m, HumanMessage)), "")
     entree = [SystemMessage(content=PROMPT_FINAL), HumanMessage(
         content=f"Demande : {demande}\nFaits : {faits}\n"
                 + (f"Résultats des outils : {json.dumps(list(resultats), ensure_ascii=False)}\n" if resultats else "")
@@ -121,8 +124,18 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
     pourcentages: dict[tuple[str, int], float] = {}
 
     def contexte_noeud(state: MessagesState) -> dict:
+        """Every turn starts clean; only the messages and the question the agent last asked carry over."""
         return {"maison": maison, "appels_llm": 0, "statut": "", "lot": [], "courante": None,
-                "verdicts": [], "plan": None, "deja_fait": False, "direct": False, "etapes": [{"type": "debut"}]}
+                "verdicts": [], "plan": None, "deja_fait": False, "direct": False, "etapes": [{"type": "debut"}],
+                "refuses": [], "non_tentees": [], "question_precedente": (state.get("reponse") or {}).get("question")}
+
+    def demande_du_tour(state: MessagesState) -> str:
+        """The last request; a reply naming no device (« oui ») is read together with the question it answers.
+        When the question itself names no device the code can find, trouver keeps the model's plan, checked by
+        valider_plan."""
+        demande = _derniere_demande(state)
+        question = state.get("question_precedente")
+        return f"{question} {demande}" if question and sans_appareil(demande, maison_propre) else demande
 
     async def _plan_modele(messages: list) -> Plan | None:
         try:
@@ -160,8 +173,11 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         brut = state.get("plan")
         if brut is None:
             return {}
-        demande = next((m.content for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), "")
-        plan = valider_plan(trouver_appareil(Plan.model_validate(brut), str(demande), maison_propre), contexte)
+        demande, propose = demande_du_tour(state), Plan.model_validate(brut)
+        trouve = trouver_appareil(propose, demande, maison_propre)
+        if trouve.question == QUESTION_REFORMULER and demande != _derniere_demande(state):
+            trouve = propose
+        plan = valider_plan(trouve, contexte)
         if etat_atteint(plan, contexte, echelles) is None:
             lot = construire_lot(plan, contexte, echelles)
             if lot.statut == QUESTION:
@@ -175,7 +191,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         if not state.get("plan") or state.get("deja_fait"):
             return None
         plan = Plan.model_validate(state["plan"])
-        demande = next((m.content for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), "")
+        demande = demande_du_tour(state)
         if set(resoudre(str(demande), maison_propre).ids) - {c.device_id for c in plan.cibles}:
             return None
         lot = construire_lot(plan, contexte, echelles)
@@ -239,7 +255,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
             fiches = etat_atteint(plan, contexte, echelles)
             statut, graphe, message, question = "deja_fait", "completed", phrase_type("deja_fait", fiches), None
         elif lecture_seule(plan):
-            demande = next((m.content for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), "")
+            demande = demande_du_tour(state)
             fiches = construire_appareils(_depuis_dernier_humain(state["messages"]), [], appareils, pourcentages,
                                           echelles, str(demande))
             statut, graphe, message, question = "info", "no_action", phrase_lecture(fiches), None
@@ -249,7 +265,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
                                else ("question", "J'ai besoin d'une précision."))
         elif plan.intention == "hors_maison":
             fiches, graphe, question, statut = [], "no_action", None, "hors_maison"
-            modele_sortie = await _sortie_modele(modele, state["messages"], "", [])
+            modele_sortie = await _sortie_modele(modele, demande_du_tour(state), "", [])
             message = modele_sortie.message if modele_sortie else phrase_type(statut, [])
         else:
             return None
@@ -260,7 +276,8 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
     def _non_tentees_direct(state: MessagesState, debut: list[dict]) -> list:
         if not state.get("direct"):
             return []
-        commandes = next((appel["args"]["commandes"] for m in state["messages"] if isinstance(m, AIMessage)
+        commandes = next((appel["args"]["commandes"] for m in _depuis_dernier_humain(state["messages"])
+                          if isinstance(m, AIMessage)
                           for appel in m.tool_calls if appel["id"] == "commande-directe"), [])
         return non_tentees(commandes, [e for e in debut if e["type"] == "verdict"], appareils)
 
@@ -294,16 +311,16 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
             brouillon_modele, question = None, None
         debut = _depuis_dernier_debut(state.get("etapes", []))
         humains = _depuis_dernier_humain(state["messages"])
-        demande = next((m.content for m in reversed(state["messages"]) if isinstance(m, HumanMessage)), "")
+        demande = demande_du_tour(state)
         fiches = construire_appareils(humains, [e for e in debut if e["type"] == "verdict"], appareils,
                                       pourcentages, echelles, demande)
         interrompu = _non_tentees_direct(state, debut)
         lues = [f for f in fiches if f.resultat == "lu"]
         if brouillon_modele is None and not interrompu:
-            brouillon_modele = brouillon(state["messages"])
+            brouillon_modele = brouillon(_depuis_dernier_humain(state["messages"]))
             resultats = [m.content for m in humains if isinstance(m, ToolMessage)] \
                 if (state.get("plan") or {}).get("intention") == "decrire" else []
-            modele_sortie = await _sortie_modele(modele, state["messages"], brouillon_modele, fiches, resultats)
+            modele_sortie = await _sortie_modele(modele, demande, brouillon_modele, fiches, resultats)
             if modele_sortie is not None:
                 brouillon_modele, question = modele_sortie.message, modele_sortie.question
         fiches = [*fiches, *interrompu]

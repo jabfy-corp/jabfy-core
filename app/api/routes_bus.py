@@ -18,7 +18,7 @@ async def prompt(payload: ProposalRequest, request: Request) -> dict[str, str]:
     situation = new_message(
         MessageType.USER_SITUATION, adapter="core_api", protocol="http",
         trust_level=TrustLevel.INTERNAL,
-        raw={"prompt": payload.prompt, "model": payload.model},
+        raw={"prompt": payload.prompt, "model": payload.model, "conversation_id": payload.conversation_id},
     )
     request.app.state.bus_runtime.bus.publish(situation)
     return {"prompt_id": situation.message_id}

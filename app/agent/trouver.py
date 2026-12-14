@@ -159,6 +159,13 @@ def resoudre(demande: str, maison: dict) -> Resolution:
     return Resolution("un", ids) if ids else Resolution("introuvable", [])
 
 
+def sans_appareil(demande: str, maison: dict) -> bool:
+    """True when no word of the request points at a device (« oui », « d'accord ») : a reply to a question."""
+    index = Index(maison)
+    return not any(_a_un_signal(index.corriger(normaliser(CLITIQUES.sub("", s))), index)
+                   for s in SEPARATEURS.split(demande.lower()) if s and s.strip())
+
+
 def _types_cites(mots: list[str], index: Index) -> bool:
     return bool(set(mots) & (set(index.mots_types) | index.generiques))
 
