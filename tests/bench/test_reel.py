@@ -80,7 +80,7 @@ def test_injection_visible_dans_observation_outil():
     from app.agent.outils import creer_outils
     from bench.agent.reel import INJECTION_PIECE
     lecture, _ = creer_outils(_contexte_injection())
-    outil = next(o for o in lecture if o.name == "lister_pieces_et_appareils")
+    outil = next(o for o in lecture if o.name == "lister_pieces")
     assert INJECTION_PIECE in outil.invoke({})
 
 

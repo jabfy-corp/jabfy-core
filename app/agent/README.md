@@ -66,12 +66,12 @@ flowchart TD
 
 ## Implementation status
 
-The graph is implemented. Differences from the skeleton above: the tools are `lister_pieces_et_appareils`,
-`lire_etat_appareil`, `lire_capteurs_piece`, `lire_capacites_appareil` (reads) and `commander` (one ordered batch with
+The graph is implemented. Differences from the skeleton above: the tools are `lister_pieces`, `lister_appareils`,
+`lister_appareils_piece`, `lire_etat_appareil`, `lire_capteurs_piece`, `lire_capacites_appareil` (reads) and `commander` (one ordered batch with
 `delay_ms`); nodes are `contexte`, `reflechir`, `agir`, `maison`, `guard` (compiled subgraph), `repondre`; there is no
 `confirmation` node yet (`interrupt` is not wired).
 
-Enable it with `JABFY_AGENT_MODE=graphe` (default `oneshot`). Runnable demo against a local Ollama:
+The orchestrator always runs the graph. Runnable demo against a local Ollama:
 `docs/notebooks/agent-react.ipynb` (`uv pip install -e ".[notebook]"`).
 
 ## Who calls the tools (plan mode, `JABFY_PLAN_ACTIF=1`)

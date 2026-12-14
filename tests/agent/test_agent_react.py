@@ -126,7 +126,7 @@ def test_malformed_batch_is_reported_to_model():
 
 
 def test_call_budget_stops_the_loop():
-    run = Run([appel("lister_pieces_et_appareils", {}, f"c{i}") for i in range(10)], budget=3)
+    run = Run([appel("lister_pieces", {}, f"c{i}") for i in range(10)], budget=3)
     state = run.ask()
     assert state["statut"] == "stopped" and state["appels_llm"] == 3
 

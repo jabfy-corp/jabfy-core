@@ -124,7 +124,7 @@ def test_sortie_non_conforme_retombe_sur_le_brouillon(monkeypatch, sortie):
 
 
 def test_arret_budget_reste_conforme(monkeypatch):
-    run = Run([appel("lister_pieces_et_appareils", {}, f"c{i}") for i in range(10)], budget=3)
+    run = Run([appel("lister_pieces", {}, f"c{i}") for i in range(10)], budget=3)
     state = run.ask()
     reponse = ReponseAgent.model_validate(state["reponse"])
     assert reponse.statut == "incompris" and "Je m'arrête" in reponse.message
