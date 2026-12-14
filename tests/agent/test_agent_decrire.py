@@ -61,7 +61,7 @@ def test_question_sur_la_maison_ne_donne_au_modele_que_les_lectures(monkeypatch)
     lancer(monkeypatch, plan("decrire"), maison=maison_injection, demande="Quelles pièces y a-t-il ?",
            reponses=[appel("lister_pieces", {}), AIMessage(content="Salon, Entrée.")])
     assert NOMS_VUS and all("commander" not in noms for noms in NOMS_VUS)
-    assert {"lister_pieces", "lister_appareils", "lister_appareils_piece"} <= set(NOMS_VUS[0]) and "lire_etats" in NOMS_VUS[0]
+    assert {"lister_pieces", "lister_appareils", "lister_appareils_piece"} <= set(NOMS_VUS[0]) and "lire_etats" not in NOMS_VUS[0]
 
 
 ENTREES_FINALES: list = []

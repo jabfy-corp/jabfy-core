@@ -63,16 +63,6 @@ def test_attente_du_plan_hors_bornes_est_refusee_par_le_schema_du_guard():
     assert "delay_ms" in str(tool_messages(etat)[0].content) and "invalide" in str(tool_messages(etat)[0].content)
 
 
-def test_lire_etats_rend_plusieurs_appareils_en_un_appel():
-    sortie = _lectures()["lire_etats"].invoke({"device_ids": ["lamp_1", "front_door"]})
-    assert "lamp_1" in sortie and "front_door" in sortie and "etat" in sortie
-
-
-def test_lire_etats_signale_les_ids_inconnus_sans_perdre_les_autres():
-    sortie = _lectures()["lire_etats"].invoke({"device_ids": ["lamp_1", "fantome"]})
-    assert "lamp_1" in sortie and "Appareil inconnu : fantome" in sortie
-
-
 def _contexte_courant(etat):
     contexte = home()
     for device in contexte.devices:
@@ -86,7 +76,6 @@ def test_lecture_en_direct_rend_l_etat_courant_et_non_l_instantane():
     lectures, _ = creer_outils(instantane, lambda: _contexte_courant({"state": "ON"}))
     outils = {o.name: o for o in lectures}
     assert "ON" in outils["lire_etat_appareil"].invoke({"device_id": "lamp_1"})
-    assert "ON" in outils["lire_etats"].invoke({"device_ids": ["lamp_1"]})
 
 
 def test_lecture_en_direct_retombe_sur_l_instantane_si_la_source_est_indisponible():

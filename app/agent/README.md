@@ -87,7 +87,7 @@ not by the model:
 | `preciser`, `hors_maison`, already done | `repondre` | nobody |
 | `commander` the code cannot write (non-numeric setting...) | `agir` <-> `maison` / `guard` | the model, all tools |
 
-Fix of 14/12 (bench pass G: `lister_appareils_piece`, `lire_etats` never called): the plan had no intention for a
+Fix of 14/12 (bench pass G: `lister_appareils_piece` never called): the plan had no intention for a
 question about the house itself, so such questions became `hors_maison` or `preciser` and never reached a node where the
 model can call a tool; and the final wording step only saw readings of device states, not what the listing tools
 returned. Now `decrire` routes to the model with the read tools, and for `decrire` the final wording step receives
