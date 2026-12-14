@@ -192,11 +192,17 @@ def main():
     p.add_argument("--filtre")
     p.add_argument("--reel", action="store_true", help="vraie pile : SIM + mosquitto de dev (cas-reel.yaml)")
     p.add_argument("--rejuger", help="JSON déjà enregistré à rejuger (sans inférence) ; écrit dans --sortie")
+    p.add_argument("--iteration", action="store_true",
+                   help="ne rejoue que les cas jamais joués ou déjà ratés par qwen4 (modèle qwen4 par défaut)")
+    p.add_argument("--historique", help="dossier des *qwen4*.rejuge.json pour --iteration")
+    p.add_argument("--cas", help="autre fichier de cas (ex. cas aveugles)")
     p.add_argument("--humain", action="store_true", help="rejoue les variantes écrites à la main (humain.yaml)")
     p.add_argument("--prompt-extra", help="fichier ajouté au prompt SANS toucher app/agent (expérience de piste)")
     a = p.parse_args()
-    global REEL
+    global REEL, CAS_REEL
     REEL = a.reel
+    if a.cas:
+        CAS_REEL = Path(a.cas)
     cas = charger_cas(set(a.filtre.split(",")) if a.filtre else None, a.reel)
     if a.humain:
         from bench.agent.humain import main_humain
@@ -212,6 +218,11 @@ def main():
         ratés = [r["id"] for r in resultats if not r["essais"][0]["jugement"]["reussi"]]
         print(f"reference : {len(resultats) - len(ratés)}/{len(resultats)} cas réussis", "ratés :", ratés)
         sys.exit(1 if ratés else 0)
+    if a.iteration:
+        from bench.agent import iteration
+        cas, _, tete = iteration.choisir(cas, a.historique or iteration.HISTORIQUE)
+        print(tete, flush=True)
+        a.modele = a.modele or iteration.MODELE_DEFAUT
     if a.prompt_extra:
         import app.agent.prompt as prompt
         prompt.SYSTEM_PROMPT = prompt.SYSTEM_PROMPT.replace(

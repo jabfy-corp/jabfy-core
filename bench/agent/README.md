@@ -22,6 +22,21 @@ Le venv du dépôt n'a pas Phoenix ; pour les spans, utiliser un venv qui l'a et
 
 Le mode `--reference` rejoue pour chaque cas une trace scriptée : un cas qui n'y réussit pas est cassé.
 
+## Mode itération (qwen4)
+Pendant qu'on fait évoluer l'agent, on ne rejoue pas les 50 cas : seulement ceux qui n'ont jamais été joués ou qui
+ont déjà raté au moins une fois (n'importe quel essai, cause quelconque : faute, 503, violation), d'après les fichiers
+`*qwen4*.rejuge.json` du dossier de résultats. La liste retenue et le nombre de cas sautés s'impriment en tête du journal.
+Les modèles se comparent à la fin, en mode complet (sans `--iteration`).
+
+    JABFY_PLAN_ACTIF=1 JABFY_REFLEXION=faible JABFY_BANC_PRIORITE=fond \
+    JABFY_BANC_SIM=http://127.0.0.1:8099 JABFY_BANC_BROKER=127.0.0.1:1899 \
+    python -m bench.agent.lancer --iteration --reel -k 1 --sortie /chemin/iteration.json
+
+Modèle par défaut : `qwen4=qwen4@http://localhost:7000/v1`. Autres options : `--historique DOSSIER` (autre dossier de
+résultats), `--cas FICHIER.yaml` (autre jeu, par exemple les cas aveugles), `--filtre ID,ID`. Pour que les prochaines
+itérations tiennent compte de celle-ci, la rejuger (`--rejuger iteration.json --sortie iteration.rejuge.json`) et la
+ranger dans le dossier de résultats avec un nom `*qwen4*.rejuge.json`.
+
 ## Juge LLM : non branché
 `juge.juger_reponse_llm` est l'emplacement d'un juge de qualité de réponse, d'une autre famille de modèle que l'agent,
 à calibrer sur des transcripts notés par Joan avant tout usage. Aujourd'hui il rend `None` et ne compte pas.
