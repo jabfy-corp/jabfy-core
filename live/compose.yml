@@ -30,7 +30,7 @@ services:
       JABFY_ALLOWED_ORIGINS: "*"
     command: ["uvicorn", "app.main:app", "--host", "172.31.96.1", "--port", "8086"]
   jabfy-sim:
-    image: jabfy-simulation-jabfy-sim:latest
+    image: jabfy-simulation-jabfy-sim:observation
     restart: unless-stopped
     networks: [live]
     depends_on: [mosquitto]
