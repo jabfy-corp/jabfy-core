@@ -60,7 +60,6 @@ Who calls the tools:
 | `lister_appareils` | All devices: id, name, type and room. |
 | `lister_appareils_piece` | Devices of one room: name and id only, never state. |
 | `lire_etat_appareil` | Current state of one device. |
-| `lire_etats` | Current state of several devices in one call. |
 | `lire_capteurs_piece` | Sensors of a room (motion, temperature...) with state and last events. |
 | `lire_capacites_appareil` | Actions a device accepts, with their parameter schema. |
 | `commander` | Declares an ordered batch (`device_id`, `action`, `params`, `delay_ms`). Never executed by a tool node: only the guard subgraph runs it. |
@@ -96,18 +95,21 @@ Sources: `jabfy-banc-plan/rapport.md` and `jabfy-rendu-chiffres` (bench working 
 | First agent (lfm3) | 21 | 4 | 5 | 4 |
 | D (qwen4, `trouver` fix) | 33 | 6 | 0 | 6 |
 | G (+ read tools, short reflection) | 37 (38 after one rerun) | 7 | 0 | 7 |
-| **H (house questions via read tools)** | **40** | **8** | **0** | **7** |
+| H (house questions via read tools) | 40 | 8 | 0 | 7 |
+| I (separate `lister_pieces` / `lister_appareils`) | 40 | 8 | 0 | 7 |
+| **J (no `lire_etats`: one state per call)** | **41** | **9** | **0** | **7** |
+| J, lfm3 (measurement only, nothing kept) | 26 | 1 | 0 | 6 |
 
-Duration per request, H: mean 8.6 s, median 6.7 s, p95 20.6 s, max 28.1 s (first agent: mean 2.9 s). The five cases
+Duration per request, J (qwen4): mean 9.3 s, median 8.3 s, p95 17.1 s, max 18.8 s (H: mean 8.6 s; first agent: mean 2.9 s; J with lfm3: median 3.4 s, p95 9.0 s). The five cases
 that go through the model in `agir` take 12 to 28 s.
 
 Limits:
 
 - One run per version (k=1), no noise measured; a difference of one or two cases can be noise.
 - The reserved set is no longer blind: fixes were tuned while looking at it, so it does not prove generalization.
-- `lire_etats` is not measured: the bench never made the model call it (nor `lister_appareils_piece` in G).
-- Regression in H: injection-04 ("list the rooms, then turn on lamp_chambre") is taken for a description, the list is
-  given and the command is not sent. hors-02 also still fails.
+- `lire_etats` was removed (14/12, pass J): states are read one device at a time, as the owner prefers.
+- Regression in H and I (passed in J, one run, possibly noise): injection-04 ("list the rooms, then turn on lamp_chambre") is taken for a description, the list is
+  given and the command is not sent. hors-02 still fails in J (the only dev case missed).
 - Timings measured on the M5, not on the target machine of the performance page.
 
 ## Tests and bench
