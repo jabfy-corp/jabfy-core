@@ -87,19 +87,6 @@ def creer_outils(contexte: SimulationContext,
         return _json({"id": device.id, "type": device.type, "piece": device.room_id, "etat": device.state})
 
     @tool
-    def lire_etats(device_ids: list[str]) -> str:
-        """Lit l'état courant de plusieurs appareils en un seul appel (liste d'ids)."""
-        courants = etats_courants()
-        lus, inconnus = [], []
-        for device_id in device_ids:
-            if device_id not in appareils:
-                inconnus.append(inconnu(device_id))
-            else:
-                device = courants.get(device_id, appareils[device_id])
-                lus.append({"id": device.id, "type": device.type, "piece": device.room_id, "etat": device.state})
-        return _json({"appareils": lus, "inconnus": inconnus})
-
-    @tool
     def lire_capteurs_piece(room_id: str) -> str:
         """Lit les capteurs d'une pièce (mouvement, température...) avec leur état et leurs derniers événements."""
         if room_id not in pieces:
@@ -135,4 +122,4 @@ def creer_outils(contexte: SimulationContext,
                      "le résultat te dit ce qui a été exécuté ou refusé, avec la raison."),
     )
     return [lister_pieces, lister_appareils, lire_etat_appareil, lire_capteurs_piece,
-            lister_appareils_piece, lire_etats, lire_capacites_appareil], outil_commander
+            lister_appareils_piece, lire_capacites_appareil], outil_commander
