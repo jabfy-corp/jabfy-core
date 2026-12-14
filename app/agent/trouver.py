@@ -5,7 +5,8 @@ import unicodedata
 from typing import NamedTuple
 
 from app.agent.inventaire import MOTS_FAIBLES, MOTS_GENERIQUES, TYPES, nom_court, nom_depuis_identifiant, noms_appareils, types_du_mot
-from app.agent.plan import MESSAGE_INTROUVABLE, QUESTION_PRECISER, QUESTION_REFORMULER, Cible, Plan
+from app.agent.plan import ACTION_LECTURE, MESSAGE_INTROUVABLE, QUESTION_PRECISER, QUESTION_REFORMULER, Cible, Plan
+from app.agent.reponse import _retenues
 
 ARTICLES = {"le", "la", "les", "l", "un", "une"}
 LOCATIFS = {"du", "des", "dans", "au", "aux", "sur", "d"}
@@ -178,6 +179,21 @@ def _a_un_signal(mots: list[str], index: Index) -> bool:
             or _objet_inconnu(mots, index.connus))
 
 
+def _lecture(plan: Plan) -> bool:
+    return plan.intention == "lire" or (plan.intention == "commander" and bool(plan.cibles)
+                                        and all(c.action == ACTION_LECTURE for c in plan.cibles))
+
+
+def _a_lire(ids: list[str], demande: str, maison: dict) -> list[str]:
+    """Among the devices that fit a reading, those that hold the quantity asked; a dedicated sensor wins over
+    a device that only reports it on the side. Empty when none holds it."""
+    retenues = _retenues(demande)
+    appareils = {d["id"]: d for d in maison["devices"]}
+    porteurs = [i for i in ids if retenues is None or retenues & set(appareils[i].get("state") or {})]
+    capteurs = [i for i in porteurs if appareils[i]["type"].endswith("_sensor")]
+    return capteurs or porteurs
+
+
 def trouver_appareil(plan: Plan, demande: str, maison: dict) -> Plan:
     """Check the model's plan against the request: not found -> reformulate, several -> ask, one -> keep or fix."""
     if plan.intention not in ("commander", "lire"):
@@ -185,6 +201,9 @@ def trouver_appareil(plan: Plan, demande: str, maison: dict) -> Plan:
     resolution = resoudre(demande, maison)
     if resolution.statut == "introuvable":
         return plan.model_copy(update={"intention": "preciser", "cibles": [], "question": QUESTION_REFORMULER})
+    if resolution.statut == "plusieurs" and _lecture(plan) and (lus := _a_lire(resolution.ids, demande, maison)):
+        cibles = [Cible(device_id=i, action=ACTION_LECTURE) for i in lus]
+        return plan.model_copy(update={"intention": "lire", "cibles": cibles, "question": None})
     if resolution.statut == "plusieurs":
         return plan.model_copy(update={"intention": "preciser", "cibles": [], "question": resolution.question})
     voulus = resolution.ids
