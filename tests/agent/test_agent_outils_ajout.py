@@ -31,3 +31,33 @@ def test_trace_garde_ce_que_rendent_les_lectures():
     trace = trace_depuis_etat(etat, type("E", (), {"transport": [], "requetes": []})(), "x", 0.0)
     assert any("lamp_1" in r["contenu"] and r["nom"] == "lister_appareils_piece" for r in trace["resultats_outils"])
     assert "lamp_1" in tool_messages(etat)[0].content
+
+
+def _cible_attente(device_id, action, attente_ms):
+    from app.agent.plan import Cible
+    return Cible(device_id=device_id, action=action, attente_ms=attente_ms)
+
+
+def test_attendre_du_plan_devient_le_delai_de_la_commande():
+    from app.agent.commande import construire_lot
+    from app.agent.plan import Plan
+    plan = Plan(intention="commander", demande_comprise="x", question=None,
+                cibles=[_cible_attente("lamp_1", "turn_on", 0), _cible_attente("lamp_2", "turn_on", 2000)])
+    lot = construire_lot(plan, home(), {})
+    assert [c["delay_ms"] for c in lot.commandes] == [0, 2000]
+
+
+def test_attente_du_plan_hors_bornes_est_refusee_par_le_schema_du_guard():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).parent))
+    import pytest
+    from test_agent_plan import lancer, plan
+    mp = pytest.MonkeyPatch()
+    try:
+        run, etat = lancer(mp, plan("commander", [_cible_attente("lamp_1", "turn_on", 15000)]),
+                           reponses=[AIMessage(content="ok")])
+    finally:
+        mp.undo()
+    assert run.requests == []
+    assert "delay_ms" in str(tool_messages(etat)[0].content) and "invalide" in str(tool_messages(etat)[0].content)

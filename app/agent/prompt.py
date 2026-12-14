@@ -26,7 +26,8 @@ PROMPT_PLAN = (
     "(luminosité en %, température en °C). Ne calcule aucune valeur. Une question sur un état (quelle température, "
     "est-ce fermé, est-ce allumé) est une lecture : intention lire, action lire_etat, jamais une commande. "
     "Dans une demande qui mêle un ordre et une question, la question est une cible lire_etat. preciser seulement si la demande est ambiguë, "
-    "avec une question courte."
+    "avec une question courte. Si l'habitant demande d'attendre entre deux ordres, mets la pause en millisecondes "
+    "dans attente_ms de la cible qui suit la pause."
 )
 
 

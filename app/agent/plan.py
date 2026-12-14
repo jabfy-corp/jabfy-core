@@ -22,6 +22,7 @@ class Cible(BaseModel):
     action: str = Field(description="Action voulue (turn_on, turn_off, set_brightness, lire_etat...).")
     valeur: float | int | str | None = Field(None, description="Valeur demandée, null s'il n'y en a pas.")
     unite: str | None = Field(None, description="Unité de la valeur (%, °C), null s'il n'y a pas de valeur.")
+    attente_ms: int = Field(0, description="Pause en millisecondes avant cette commande, 0 s'il n'y en a pas.")
 
 
 class Plan(BaseModel):
