@@ -19,7 +19,8 @@ from app.core.action_orchestrator import ActionOrchestrator, Job
 from app.core.bus_runtime import BusRuntime
 from app.core.config import DEFAULT_BUS_CONFIG
 from app.core.run_journal import RunJournal
-from app.schemas.simulation import ProposalRequest
+from app.schemas.simulation import ProposalRequest, SimulationContext
+from bench.agent.maison import POWER, device
 
 QUESTION = "Voulez-vous connaître la température du salon ?"
 
@@ -96,6 +97,41 @@ def test_scenario_de_joan_demande_double_puis_oui(monkeypatch):
     reponse = ReponseAgent.model_validate(tour(run, "oui", "r2")["reponse"])
     assert reponse.statut == "info" and [a.device_id for a in reponse.appareils] == ["salon_temp"]
     assert "21.6" in reponse.message
+
+
+def maison_salon_cuisine():
+    """Like the demo house: two sensors in the salon, a smoke detector but no temperature sensor in the kitchen."""
+    appareils = [
+        device("lamp_1", "on_off_light", "salon", "Salon", "switch", POWER, {"state": "OFF"}),
+        device("salon_motion", "motion_sensor", "salon", "Salon", "binary_sensor", [], {"occupancy": False}),
+        device("salon_temp", "temperature_sensor", "salon", "Salon", "sensor", [], {"temperature": 21.6}),
+        device("kitchen_light", "on_off_light", "cuisine", "Cuisine", "switch", POWER, {"state": "OFF"}),
+        device("smoke_detector", "smoke_sensor", "cuisine", "Cuisine", "binary_sensor", [], {"smoke": False}),
+    ]
+    for appareil, nom in zip(appareils, ("Lampe du salon", "Mouvement salon", "Température salon",
+                                         "Éclairage cuisine", "Détecteur de fumée")):
+        appareil["name"] = nom
+    return lambda: SimulationContext.model_validate({
+        "schema_version": 1, "simulation": True, "revision": "r1", "status": "running",
+        "home": {"id": "maison", "name": "Maison", "rooms": [{"id": "salon", "name": "Salon"},
+                                                              {"id": "cuisine", "name": "Cuisine"}]},
+        "devices": appareils})
+
+
+def test_oui_a_une_question_qui_nomme_plusieurs_appareils_ne_redemande_pas_lequel(monkeypatch):
+    """Live pile agent-p: the code read the agent's own question as a request and found several devices in it
+    (« Détecteur de fumée ou Température salon ? »), so « oui » got a new question instead of the reading."""
+    question = ("Je ne trouve pas de capteur de température dans la cuisine. "
+                "Veux-tu que je lise le capteur du salon ?")
+    premier_plan = plan("preciser", question=question)
+    second_plan = plan("commander", [cible("lamp_1", "turn_on"), cible("salon_temp", "lire_etat")])
+    run, _ = run_tours(monkeypatch, [premier_plan, second_plan], maison=maison_salon_cuisine(),
+                       reponses=[AIMessage(content="Fait.")])
+    assert ReponseAgent.model_validate(
+        tour(run, "allume la lampe 1 du salon et regarde la temp de la cuisine", "r1")["reponse"]).question == question
+    reponse = ReponseAgent.model_validate(tour(run, "oui", "r2")["reponse"])
+    assert reponse.statut != "question", reponse.question
+    assert "salon_temp" in [a.device_id for a in reponse.appareils], reponse
 
 
 def test_oui_sans_question_precedente_reste_incompris(monkeypatch):

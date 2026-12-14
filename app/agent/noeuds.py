@@ -131,8 +131,8 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
 
     def demande_du_tour(state: MessagesState) -> str:
         """The last request; a reply naming no device (« oui ») is read together with the question it answers.
-        When the question itself names no device the code can find, trouver keeps the model's plan, checked by
-        valider_plan."""
+        When the code cannot settle the device from that question (none found, or several), trouver keeps the
+        model's plan, checked by valider_plan, instead of asking again."""
         demande = _derniere_demande(state)
         question = state.get("question_precedente")
         return f"{question} {demande}" if question and sans_appareil(demande, maison_propre) else demande
@@ -174,11 +174,9 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         if brut is None:
             return {}
         demande, propose = demande_du_tour(state), Plan.model_validate(brut)
-        reponse_a_question = demande != _derniere_demande(state)
-        if reponse_a_question and resoudre(demande, maison_propre).statut == "introuvable":
+        trouve = trouver_appareil(propose, demande, maison_propre)
+        if demande != _derniere_demande(state) and trouve.intention == "preciser":
             trouve = propose
-        else:
-            trouve = trouver_appareil(propose, demande, maison_propre)
         plan = valider_plan(trouve, contexte)
         if etat_atteint(plan, contexte, echelles) is None:
             lot = construire_lot(plan, contexte, echelles)
