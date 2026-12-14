@@ -37,11 +37,11 @@ class Conversation:
                                                 agent_model=lambda nom: self.modele)
         self.tours = 0
 
-    def dire(self, texte):
+    def dire(self, texte, conversation="conv"):
         self.tours += 1
         run_id = f"r{self.tours}"
         self.journal.create(run_id, source="prompt", model="m", request=texte)
-        asyncio.run(self.orchestrateur._run(Job(run_id, "m", texte, "conv")))
+        asyncio.run(self.orchestrateur._run(Job(run_id, "m", texte, conversation)))
         return self.journal.get(run_id)
 
 
@@ -120,3 +120,19 @@ def test_confirmation_sans_question_ne_fait_rien(tmp_path):
     runtime.register_inventory(home())
     assert runtime.guard.confirmer("conv", "salon_rgb", "set_color") is False
     assert runtime.guard(requete(runtime, ROUGE)).policy == "guard:CONFIRMATION_REQUIRED"
+
+
+def test_la_question_montre_ce_qui_sera_envoye_pas_la_demande(tmp_path):
+    conversation = Conversation(ecrire(tmp_path, CONFIRMER_COULEUR), AIMessage(content="Je réfléchis."),
+                                commander_avec_params("set_color", BLEU))
+    question = conversation.dire("Mets la LED en rouge")["reponse"]["question"].lower()
+    assert "couleur" in question and "« ampoule »" in question
+    assert "bleu" in question and "(0, 0, 255)" in question
+    assert "rouge" not in question and "oui" in question
+
+
+def test_un_oui_d_une_autre_conversation_n_envoie_rien(tmp_path):
+    conversation = Conversation(ecrire(tmp_path, CONFIRMER_COULEUR), *rouge(), AIMessage(content="Je ne sais pas."))
+    conversation.dire("Mets la LED en rouge")
+    conversation.dire("oui", conversation="autre")
+    assert conversation.envoyes == []

@@ -13,6 +13,7 @@ from pydantic import ValidationError
 from app.agent.commande import COMMANDES, MODELE, QUESTION, a_proposer, construire_lot
 from app.agent.conversion import PARAM_APPAREIL, PARAM_POURCENTAGE, convertir_luminosite
 from app.agent.etat import MessagesState
+from app.agent.inventaire import nom_court
 from app.agent.guard import INVALIDE, REFUSEE, EXECUTEE, ECHEC, identifiant_run
 from app.agent.outils import LotDeCommandes
 from app.agent.plan import MESSAGE_INTROUVABLE, Proposition, QUESTION_PRECISER, QUESTION_REFORMULER, Plan, cibles_lecture, etat_atteint, lecture_seule, valider_plan
@@ -117,6 +118,32 @@ async def _sortie_modele(modele, demande: str, brouillon_modele: str, fiches: li
 
 OUI = re.compile(r"\s*(oui|ouais|ok|d'accord|vas-y|confirme|c'est bon)[\s.!]*", re.IGNORECASE)
 NON = re.compile(r"\s*(non|annule|stop|laisse tomber|ne fais rien)[\s.!]*", re.IGNORECASE)
+
+
+COULEURS = {(255, 0, 0): "rouge", (0, 255, 0): "vert", (0, 0, 255): "bleu", (255, 255, 0): "jaune",
+            (255, 255, 255): "blanc", (255, 165, 0): "orange", (128, 0, 128): "violet", (255, 192, 203): "rose",
+            (0, 255, 255): "cyan", (255, 0, 255): "magenta"}
+
+
+def _valeur_en_clair(params: dict) -> str:
+    couleur = params.get("color")
+    if isinstance(couleur, dict) and {"r", "g", "b"} <= set(couleur):
+        rvb = (couleur["r"], couleur["g"], couleur["b"])
+        nom = COULEURS.get(rvb)
+        return f"{nom} {rvb}" if nom else str(rvb)
+    return ", ".join(f"{cle} {valeur}" for cle, valeur in params.items())
+
+
+def phrase_confirmation(commande: dict, appareils: dict) -> str:
+    """What the guard will let through if the habitant says yes: device, action and parameters of the command itself."""
+    appareil = appareils.get(commande["device_id"])
+    nom = nom_court(appareil.name) if appareil is not None else commande["device_id"]
+    valeur = _valeur_en_clair(commande["params"])
+    if commande["action"] == "set_color":
+        action = f"Changer la couleur de « {nom} » en {valeur}"
+    else:
+        action = f"{commande['action']} sur « {nom} »" + (f" ({valeur})" if valeur else "")
+    return f"{action} ? Répondez oui ou non."
 
 
 def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_actif: bool = True,
@@ -352,7 +379,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
 
     async def repondre(state: MessagesState) -> dict:
         if state.get("en_attente"):
-            question = f"Voulez-vous vraiment : « {state['en_attente']['demande']} » ? Répondez oui ou non."
+            question = phrase_confirmation(state["en_attente"]["commandes"][0], appareils)
             reponse = ReponseAgent(statut="question", message="J'ai besoin de votre accord.", question=question)
             return {"statut": "no_action", "reponse": reponse.model_dump(),
                     "messages": [AIMessage(content=f"{reponse.message} {question}")]}
