@@ -6,22 +6,35 @@ from fastapi import APIRouter, HTTPException, Request
 from jabfy_bus.core.message import new_message
 from jabfy_bus.core.types import MessageType, TrustLevel
 
+from app.api.routes_runs import stream_run
 from app.schemas.simulation import ProposalRequest
 
 router = APIRouter(tags=["bus"])
 
 
-@router.post("/prompt", status_code=202)
-async def prompt(payload: ProposalRequest, request: Request) -> dict[str, str]:
+def publish_prompt(payload: ProposalRequest, request: Request) -> str:
     if request.app.state.action_orchestrator.full():
         raise HTTPException(429, "Too many runs in progress.")
     situation = new_message(
         MessageType.USER_SITUATION, adapter="core_api", protocol="http",
         trust_level=TrustLevel.INTERNAL,
-        raw={"prompt": payload.prompt, "model": payload.model},
+        raw={"prompt": payload.prompt, "model": payload.model, "conversation_id": payload.conversation_id,
+             "reflexion": payload.reflexion},
     )
     request.app.state.bus_runtime.bus.publish(situation)
-    return {"prompt_id": situation.message_id}
+    return situation.message_id
+
+
+@router.post("/prompt", status_code=202)
+async def prompt(payload: ProposalRequest, request: Request) -> dict[str, str]:
+    return {"prompt_id": publish_prompt(payload, request)}
+
+
+@router.post("/prompt/stream")
+async def prompt_stream(payload: ProposalRequest, request: Request):
+    """Same as /prompt, then the live events of the run (SSE). First frame: {"kind": "accepte", "prompt_id"}."""
+    prompt_id = publish_prompt(payload, request)
+    return stream_run(request, prompt_id, first={"kind": "accepte", "prompt_id": prompt_id})
 
 
 @router.get("/prompts/{prompt_id}")
