@@ -20,9 +20,12 @@ MOT_FAUTE_MIN = 5
 
 
 class Resolution(NamedTuple):
+    """`remarques`: segments that name only something unknown, beside a segment that found the device
+    (« je mate un film »); the model's plan says whether they were an order."""
     statut: str
     ids: list[str]
     question: str | None = None
+    remarques: tuple[str, ...] = ()
 
 
 def normaliser(texte: str) -> list[str]:
@@ -131,7 +134,7 @@ def _candidats(mots: list[str], index: Index, types_herites: set[str]) -> tuple[
         return [], set()
     if not types and not forts:
         types = types_herites
-    if _qualificatifs_inconnus(mots, index.connus) or _objet_inconnu(mots, index.connus):
+    if _qualificatifs_inconnus(mots, index.connus) or (_objet_inconnu(mots, index.connus) and not specifiques):
         return [], types
     trouves = [d["id"] for d in index.appareils
                if (not types or index.types_de[d["id"]] & types) and (not pieces or d["room_id"] in pieces)
@@ -145,6 +148,7 @@ def resoudre(demande: str, maison: dict, fil: list[str] = ()) -> Resolution:
     index = Index(maison)
     segments = [s for s in SEPARATEURS.split(demande.lower()) if s and s.strip()]
     ids: list[str] = []
+    remarques: list[str] = []
     types: set[str] = set()
     pluriel_precedent = False
     for segment in segments:
@@ -153,6 +157,9 @@ def resoudre(demande: str, maison: dict, fil: list[str] = ()) -> Resolution:
         pluriel = _pluriel(segment, index) or (pluriel_precedent and not _types_cites(mots, index))
         pluriel_precedent = pluriel
         if not trouves and types_segment == set() and not _a_un_signal(mots, index):
+            continue
+        if not trouves and not set(mots) & (index.connus - NEUTRES):
+            remarques.append(segment.strip())
             continue
         if not trouves:
             return Resolution("introuvable", [])
@@ -164,7 +171,7 @@ def resoudre(demande: str, maison: dict, fil: list[str] = ()) -> Resolution:
             return Resolution("plusieurs", trouves, "Quel appareil voulez-vous dire : "
                               + ", ".join(noms[:-1]) + f" ou {noms[-1]} ?")
         ids += [i for i in trouves if i not in ids]
-    return Resolution("un", ids) if ids else Resolution("introuvable", [])
+    return Resolution("un", ids, remarques=tuple(remarques)) if ids else Resolution("introuvable", [])
 
 
 def sans_appareil(demande: str, maison: dict) -> bool:
@@ -224,6 +231,9 @@ def trouver_appareil(plan: Plan, demande: str, maison: dict, fil: list[str] = ()
     if resolution.statut == "plusieurs":
         return plan.model_copy(update={"intention": "preciser", "cibles": [], "question": resolution.question})
     voulus = resolution.ids
+    if resolution.remarques and {c.device_id for c in plan.cibles} - set(voulus):
+        return plan.model_copy(update={"intention": "preciser", "cibles": [],
+                                       "question": plan.question or QUESTION_REFORMULER})
     gardees = [c for c in plan.cibles if c.device_id in voulus]
     if not gardees and len(plan.cibles) == 1 and len(voulus) == 1:
         gardees = [plan.cibles[0].model_copy(update={"device_id": voulus[0]})]

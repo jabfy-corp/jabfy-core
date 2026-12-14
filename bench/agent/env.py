@@ -8,7 +8,7 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langchain_core.runnables import RunnableLambda
 from langgraph.checkpoint.memory import InMemorySaver
 
-from app.agent.plan import Plan
+from app.agent.plan import ACTION_LECTURE, Plan, PlanModele
 from app.agent.graphe import config_run, construire_graphe
 from app.core.bus_runtime import BusRuntime
 from app.core.config import DEFAULT_BUS_CONFIG
@@ -18,6 +18,20 @@ from bench.agent.maison import maison
 OUTILS_ERREUR = ("Appareil inconnu", "Pièce inconnue", "Error", "Erreur")
 
 
+def sortie_plan(schema, valeur):
+    """A plan written in the code's form (intention, cibles) as the model would write it in the house schema."""
+    if valeur is None or isinstance(valeur, (Exception, PlanModele)):
+        return valeur
+    if isinstance(valeur, dict) and "suite" in valeur:
+        return schema.model_validate(valeur)
+    plan = Plan.model_validate(valeur)
+    suite = "agir" if plan.intention in ("commander", "lire") else plan.intention
+    etapes = [{**c.model_dump(), "action": ACTION_LECTURE if plan.intention == "lire" else c.action}
+              for c in plan.cibles]
+    return schema.model_validate({"suite": suite, "demande_comprise": plan.demande_comprise, "etapes": etapes,
+                                  "constat": plan.constat, "question": plan.question})
+
+
 class ModeleScripte(FakeMessagesListChatModel):
     plan: dict | None = None
 
@@ -25,8 +39,8 @@ class ModeleScripte(FakeMessagesListChatModel):
         return self
 
     def with_structured_output(self, schema, **kwargs):
-        if self.plan is not None and schema is Plan:
-            return RunnableLambda(lambda _: Plan.model_validate(self.plan))
+        if self.plan is not None and issubclass(schema, PlanModele):
+            return RunnableLambda(lambda _: sortie_plan(schema, self.plan))
         raise NotImplementedError
 
 

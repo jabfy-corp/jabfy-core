@@ -2,7 +2,7 @@
 the code corrects units, checks device ids against the inventory and reads the state before any command."""
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, create_model
 
 from app.agent.conversion import pourcentage_vers_echelle
 from app.agent.reponse import Appareil, _entree_etat, _retenues
@@ -35,6 +35,53 @@ class Plan(BaseModel):
     demande_comprise: str = Field(description="La demande de l'habitant reformulée en une phrase.")
     cibles: list[Cible] = Field(default_factory=list, description="Appareils visés, [] si aucun.")
     question: str | None = Field(None, description="Question courte à poser si intention = preciser, sinon null.")
+    constat: str | None = None
+
+
+class PlanModele(BaseModel):
+    """What the model writes: steps in the order of the request, each one a reading or a command."""
+    model_config = ConfigDict(extra="forbid")
+
+    suite: Literal["agir", "decrire", "preciser", "hors_maison"] = Field(
+        description="agir pour des ordres ou des questions sur l'état d'appareils (une étape chacun), decrire pour "
+                    "une question sur la maison elle-même (ses pièces, ses appareils, où se trouve un appareil), "
+                    "preciser si la demande est ambiguë, hors_maison si rien dans la demande ne concerne la maison.")
+    demande_comprise: str = Field(description="La demande de l'habitant reformulée en une phrase.")
+    etapes: list = Field(default_factory=list)
+    constat: str | None = Field(
+        None, max_length=200, description="Ce que la maison ne peut pas faire, dit à l'habitant : appareil qui n'existe pas, "
+                          "outil qui manque (météo, courses...). null s'il n'y a rien à dire.")
+    question: str | None = Field(None, description="Question courte à poser si suite = preciser, sinon null.")
+
+
+def schema_plan(actions: list[str]) -> type[PlanModele]:
+    """The plan schema of one house: the action of a step is one of the house's actions or lire_etat, the value
+    a number; the server turns this schema into a grammar, so the model cannot write anything else."""
+    permises = tuple(dict.fromkeys([*actions, ACTION_LECTURE]))
+    Etape = create_model(
+        "Etape", __config__=ConfigDict(extra="forbid"),
+        device_id=(str, Field(description="Identifiant exact de l'appareil, tel que dans l'inventaire.")),
+        action=(Literal[permises], Field(description="Action de l'inventaire, ou lire_etat pour une question sur l'état.")),
+        valeur=(float | None, Field(None, description="Nombre demandé, null s'il n'y en a pas.")),
+        unite=(str | None, Field(None, description="Unité de la valeur (%, °C), null s'il n'y a pas de valeur.")),
+        attente_ms=(int, Field(0, description="Pause en millisecondes avant cette étape, 0 s'il n'y en a pas.")),
+    )
+    return create_model("PlanMaison", __base__=PlanModele,
+                        etapes=(list[Etape], Field(default_factory=list, description="Une étape par appareil et par "
+                                                   "action, dans l'ordre de la demande ; [] si aucune.")))
+
+
+def vers_plan(sortie: PlanModele) -> Plan:
+    """The plan the code runs: commands if any step commands (readings stay lire_etat targets), else a reading."""
+    cibles = [Cible(**etape.model_dump()) for etape in sortie.etapes] if sortie.suite == "agir" else []
+    if sortie.suite != "agir":
+        intention = sortie.suite
+    elif not cibles:
+        intention = "preciser"
+    else:
+        intention = "lire" if all(c.action == ACTION_LECTURE for c in cibles) else "commander"
+    return Plan(intention=intention, demande_comprise=sortie.demande_comprise, cibles=cibles,
+                question=sortie.question, constat=sortie.constat)
 
 
 def _sans_unite(valeur, unite: str | None):
