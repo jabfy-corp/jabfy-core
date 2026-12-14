@@ -73,3 +73,23 @@ The graph is implemented. Differences from the skeleton above: the tools are `li
 
 Enable it with `JABFY_AGENT_MODE=graphe` (default `oneshot`). Runnable demo against a local Ollama:
 `docs/notebooks/agent-react.ipynb` (`uv pip install -e ".[notebook]"`).
+
+## Who calls the tools (plan mode, `JABFY_PLAN_ACTIF=1`)
+
+The plan (`reflechir`, structured output, no tools) decides the route; most tool calls are then written by the code,
+not by the model:
+
+| Plan intention | Route | Who calls a tool |
+|---|---|---|
+| `commander`, all targets resolved | `trouver` -> `agir` (direct command) -> `guard` | code writes `commander` |
+| `lire` (or `lire_etat` targets) | `trouver` -> `lire` -> `lecture` | code calls `lire_etat_appareil` per device |
+| `decrire` (rooms, devices of a room, where a device is) | `trouver` -> `agir` <-> `maison` | **the model**, with the read tools only (`commander` is not bound; a `commander` call is treated as off-plan) |
+| `preciser`, `hors_maison`, already done | `repondre` | nobody |
+| `commander` the code cannot write (non-numeric setting...) | `agir` <-> `maison` / `guard` | the model, all tools |
+
+Fix of 14/12 (bench pass G: `lister_appareils_piece`, `lire_etats` never called): the plan had no intention for a
+question about the house itself, so such questions became `hors_maison` or `preciser` and never reached a node where the
+model can call a tool; and the final wording step only saw readings of device states, not what the listing tools
+returned. Now `decrire` routes to the model with the read tools, and for `decrire` the final wording step receives
+the tool results. `attente_ms` is a field of the plan, not a tool: it becomes `delay_ms` in the batch the code writes.
+Tests: `tests/agent/test_agent_decrire.py`.
