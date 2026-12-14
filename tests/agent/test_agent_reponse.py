@@ -102,7 +102,7 @@ def test_message_du_modele_conforme_est_utilise(monkeypatch):
 def test_valeur_oubliee_par_le_modele_remplace_tout_le_message(monkeypatch):
     sortie = SortieModele(message="C'est fait.", question=None)
     run, state = lancer(monkeypatch, maison_dimmer, [luminosite(50), AIMessage(content="brouillon")], sortie=sortie)
-    assert state["reponse"]["message"] == "C'est fait. lamp_chambre : luminosité 50 %."
+    assert state["reponse"]["message"] == "C'est fait. Lampe chambre : luminosité 50 %."
 
 
 def test_precision_demandee_figure_dans_la_reponse(monkeypatch):
@@ -119,7 +119,7 @@ def test_sortie_non_conforme_retombe_sur_le_brouillon(monkeypatch, sortie):
     monkeypatch.setattr(test_agent_react, "ScriptedModel", lambda **kw: modele(sortie=sortie, **kw))
     state = Run([luminosite(50), AIMessage(content="Réglé.")]).ask()
     reponse = ReponseAgent.model_validate(state["reponse"])
-    assert reponse.message == "C'est fait. lamp_chambre : luminosité 50 %."
+    assert reponse.message == "C'est fait. Lampe chambre : luminosité 50 %."
     assert reponse.statut == "fait"
 
 
@@ -182,7 +182,7 @@ def test_chiffre_faux_du_modele_remplace_tout_le_message(monkeypatch):
     run, state = lancer(monkeypatch, maison_dimmer, [luminosite(50), AIMessage(content="brouillon")], sortie=sortie)
     message = state["reponse"]["message"]
     assert "80" not in message and "très lumineux" not in message
-    assert message == "C'est fait. lamp_chambre : luminosité 50 %."
+    assert message == "C'est fait. Lampe chambre : luminosité 50 %."
 
 
 def test_virgule_francaise_et_degres_ecrits_en_lettres_sont_reconnus():

@@ -136,7 +136,7 @@ def test_refus_du_guard_dans_un_lot_direct_dit_fait_refuse_et_non_tente(monkeypa
     assert [(a.device_id, a.resultat) for a in reponse.appareils] == [
         ("lamp_1", "executee"), ("front_door", "refusee"), ("lamp_2", "non_tentee")]
     assert reponse.statut == "refuse"
-    for mot in ("Fait", "Refusé", "Non tentée", "lamp_2"):
+    for mot in ("Fait", "Refusé", "Non tentée", "Lampe 2"):
         assert mot in reponse.message
 
 
