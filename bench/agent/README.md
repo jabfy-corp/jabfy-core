@@ -32,8 +32,8 @@ Les modèles se comparent à la fin, en mode complet (sans `--iteration`).
     JABFY_BANC_SIM=http://127.0.0.1:8099 JABFY_BANC_BROKER=127.0.0.1:1899 \
     python -m bench.agent.lancer --iteration --reel -k 1 --sortie /chemin/iteration.json
 
-Modèle par défaut : `qwen4=qwen4@http://localhost:7000/v1`. Autres options : `--historique DOSSIER` (dossier des résultats, ou variable `JABFY_BANC_HISTORIQUE`; obligatoire avec `--iteration`, ou autre dossier de
-résultats), `--cas FICHIER.yaml` (autre jeu, par exemple les cas aveugles), `--filtre ID,ID`. Pour que les prochaines
+Modèle par défaut : `qwen4=qwen4@http://localhost:7000/v1`. Autres options : `--historique DOSSIER` (dossier des
+résultats ; obligatoire avec `--iteration` si la variable `JABFY_BANC_HISTORIQUE` n'est pas posée), `--cas FICHIER.yaml` (autre jeu, par exemple les cas aveugles), `--filtre ID,ID`. Pour que les prochaines
 itérations tiennent compte de celle-ci, la rejuger (`--rejuger iteration.json --sortie iteration.rejuge.json`) et la
 ranger dans le dossier de résultats avec un nom `*qwen4*.rejuge.json`.
 
