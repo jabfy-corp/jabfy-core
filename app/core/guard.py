@@ -6,12 +6,15 @@ risk allows sensitive actions on the virtual home. Critical actions are always d
 """
 
 from collections import defaultdict, deque
+import hashlib
+import json
 import time
 
 from jabfy_bus.core.message import BusMessage
 from jabfy_bus.core.types import RiskLevel
 from jabfy_bus.verification.policies import Policy as BusPolicy, PolicyDecision
-from jabfy_guard import Capability, Context, Device, Parameter, Policy, PolicySet, evaluate
+from jabfy_guard import (Capability, Confirmation, Context, Device, Parameter, Policy, PolicySet, command_digest,
+                         evaluate)
 
 from app.devices.fiche import DOSSIER_FICHES, charger_fiches
 from app.devices.regles import regles_des_fiches
@@ -39,6 +42,12 @@ def _parameters(schema, definitions=None):
     return result
 
 
+def identifiant_confirmation(conversation_id: str, device_id: str, action: str) -> str:
+    """Stable across the question and the « oui », unlike the message id of each publication."""
+    brut = json.dumps([conversation_id, device_id, action], ensure_ascii=False)
+    return "conf-" + hashlib.sha256(brut.encode()).hexdigest()[:40]
+
+
 class CoreGuard:
     def __init__(self, policies: list[BusPolicy], fiches_dir=DOSSIER_FICHES) -> None:
         self.bus_policies = policies
@@ -48,6 +57,18 @@ class CoreGuard:
         self.targets: dict[str, tuple[str, str]] = {}
         self.policies = PolicySet(version="core-empty", rules=[])
         self.counts: dict[str, deque] = defaultdict(deque)
+        self.questions: dict[str, str] = {}
+        self.confirmations: dict[str, Confirmation] = {}
+
+    def confirmer(self, conversation_id: str, device_id: str, action: str) -> bool:
+        """The habitant said yes to the command the guard asked about: valid once, for that exact command."""
+        identifiant = identifiant_confirmation(conversation_id, device_id, action)
+        digest = self.questions.pop(identifiant, None)
+        if digest is None:
+            return False
+        self.confirmations[identifiant] = Confirmation(
+            correlation_id=identifiant, command_digest=digest, confirmed_at=time.time())
+        return True
 
     def load(self, context: SimulationContext) -> None:
         devices, targets = {}, {}
@@ -91,14 +112,16 @@ class CoreGuard:
             while history and history[0] <= now - 60:
                 history.popleft()
             counts[rule.id] = len(history)
+        identifiant = identifiant_confirmation(message.raw.get("conversation_id") or message.message_id,
+                                               target[0], wire.get("action"))
         context = Context(home_id=self.home_id, actor_id=SOURCE, roles=[ROLE], mode="normal",
                           simulation=True, observed_at=now, devices=self.devices,
-                          recent_counts=counts)
-        decision = evaluate(
-            {"correlation_id": message.message_id, "home_id": self.home_id,
-             "device_id": target[0], "action": wire.get("action"), "params": wire.get("params", {})},
-            context, self.policies, now=now,
-        )
+                          recent_counts=counts, confirmation=self.confirmations.pop(identifiant, None))
+        commande = {"correlation_id": identifiant, "home_id": self.home_id, "device_id": target[0],
+                    "action": wire.get("action"), "params": wire.get("params", {})}
+        decision = evaluate(commande, context, self.policies, now=now)
+        if decision.status == "confirm":
+            self.questions[identifiant] = command_digest(commande)
         if decision.allowed:
             for rule_id in decision.policy_ids:
                 self.counts[rule_id].append(now)

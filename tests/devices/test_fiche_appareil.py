@@ -124,9 +124,10 @@ def test_action_autonome_donne_un_allow():
     assert decisions(regles) == {("allow", a) for a in ACTIONS}
 
 
-def test_confirmer_est_refuse_en_attendant_son_noeud():
+def test_confirmer_donne_un_allow_avec_confirmation_exigee():
     regles = regles_des_fiches([Fiche.model_validate(fiche_dict({**TOUT_AUTONOME, "toggle": "confirmer"}))], home())
-    assert ("deny", "toggle") in decisions(regles)
+    assert ("allow", "toggle") in decisions(regles) and ("deny", "toggle") not in decisions(regles)
+    assert {r.actions[0] for r in regles if r.require_confirmation} == {"toggle"}
 
 
 def test_fiche_d_un_appareil_absent_est_ignoree():

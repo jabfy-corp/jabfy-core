@@ -1,6 +1,7 @@
 """Nodes of the ReAct loop: contexte, reflechir, trouver, agir, repondre. None of them touches the bus
 except reflechir, which publishes the reasoning event; commands only go out through the guard subgraph."""
 import json
+import re
 
 import openai
 from jabfy_bus.core.message import Entity, Value, new_message
@@ -114,8 +115,12 @@ async def _sortie_modele(modele, demande: str, brouillon_modele: str, fiches: li
     return sortie if sortie.message.strip() else None
 
 
+OUI = re.compile(r"\s*(oui|ouais|ok|d'accord|vas-y|confirme|c'est bon)[\s.!]*", re.IGNORECASE)
+NON = re.compile(r"\s*(non|annule|stop|laisse tomber|ne fais rien)[\s.!]*", re.IGNORECASE)
+
+
 def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_actif: bool = True,
-                 modele_lectures=None):
+                 modele_lectures=None, garde=None):
     maison = contexte.model_dump(exclude={"devices": {"__all__": {"bus"}}})
     maison_propre = sanitize_tree(maison)
     prompt = construire_prompt(maison_propre)
@@ -128,6 +133,28 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         return {"maison": maison, "appels_llm": 0, "statut": "", "lot": [], "courante": None,
                 "verdicts": [], "plan": None, "deja_fait": False, "direct": False, "etapes": [{"type": "debut"}],
                 "refuses": [], "non_tentees": [], "question_precedente": (state.get("reponse") or {}).get("question")}
+
+    def confirmation(state: MessagesState) -> dict:
+        """The turn after a question from the guard: « oui » replays the stored batch with the confirmation,
+        « non » drops it, anything else is a new request."""
+        attente = state.get("en_attente")
+        if not attente:
+            return {}
+        libre = {"en_attente": None, "question_precedente": None}
+        reponse = _derniere_demande(state)
+        premiere = attente["commandes"][0]
+        conversation = get_config().get("configurable", {}).get("thread_id", "")
+        if OUI.fullmatch(reponse) and garde is not None \
+                and garde.confirmer(conversation, premiere["device_id"], premiere["action"]):
+            args = {"explication": "Lot confirmé par l'habitant.", "commandes": attente["commandes"]}
+            message = AIMessage(content="", tool_calls=[{"name": "commander", "id": "commande-directe", "args": args}])
+            return {**libre, "messages": [message], "lot": attente["commandes"], "direct": True,
+                    "etapes": [{"type": "appel_outil", "outil": "commander", "args": args, "direct": True}]}
+        if NON.fullmatch(reponse):
+            sortie = ReponseAgent(statut="info", message="D'accord, je n'envoie rien.")
+            return {**libre, "statut": "no_action", "reponse": sortie.model_dump(),
+                    "messages": [AIMessage(content=sortie.message)]}
+        return libre
 
     def demande_du_tour(state: MessagesState) -> str:
         """The last request; a reply naming no device (« oui ») is read together with the question it answers.
@@ -324,6 +351,11 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         return non_tentees(commandes, [e for e in debut if e["type"] == "verdict"], appareils)
 
     async def repondre(state: MessagesState) -> dict:
+        if state.get("en_attente"):
+            question = f"Voulez-vous vraiment : « {state['en_attente']['demande']} » ? Répondez oui ou non."
+            reponse = ReponseAgent(statut="question", message="J'ai besoin de votre accord.", question=question)
+            return {"statut": "no_action", "reponse": reponse.model_dump(),
+                    "messages": [AIMessage(content=f"{reponse.message} {question}")]}
         if state.get("statut") == HORS_PLAN:
             reponse = ReponseAgent(statut="question", message="J'ai besoin d'une précision.",
                                    question=QUESTION_PRECISER)
@@ -379,7 +411,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         sortie["messages"] = [AIMessage(content=texte)]
         return sortie
 
-    return {"contexte": contexte_noeud, "reflechir": reflechir, "trouver": trouver, "lire": lire, "agir": agir, "repondre": repondre}
+    return {"contexte": contexte_noeud, "confirmation": confirmation, "reflechir": reflechir, "trouver": trouver, "lire": lire, "agir": agir, "repondre": repondre}
 
 
 def _depuis_dernier_debut(etapes: list[dict]) -> list[dict]:
