@@ -39,7 +39,7 @@ def test_events_follow_the_real_nodes_guard_included():
     events, sent = run_observed([commander(("lamp_1", "turn_on")), AIMessage(content="Fait.")])
     started = [(e["noeud"], e["chemin"]) for e in events if e["kind"] == "tache_debut"]
     names = [name for name, _ in started]
-    assert names[:3] == ["contexte", "reflechir", "trouver"]
+    assert names[:4] == ["contexte", "confirmation", "reflechir", "trouver"]
     assert "guard" in names and "repondre" in names
     assert any(path == ["guard"] for _, path in started), "inner guard nodes must be streamed (subgraphs)"
     assert events[-1]["kind"] == "fin" and events[-1]["statut"] == "completed"

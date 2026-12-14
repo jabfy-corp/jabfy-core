@@ -29,7 +29,8 @@ def test_graph_route_lists_the_agent_nodes_and_the_unfolded_guard(api):
 
 def test_graph_route_edges_include_the_real_loops(api):
     edges = {(e["source"], e["target"]) for e in api.get("/agent/graph").json()["edges"]}
-    assert ("contexte", "reflechir") in edges
+    assert ("contexte", "confirmation") in edges
+    assert ("confirmation", "reflechir") in edges
     assert ("maison", "agir") in edges
     assert ("guard:publier_et_lire_verdict", "guard:prendre_commande_suivante") in edges
     assert ("guard:renvoyer_verdicts", "agir") in edges
