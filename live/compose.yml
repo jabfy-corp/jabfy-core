@@ -29,7 +29,7 @@ services:
       JABFY_REFLEXION: faible
     command: ["uvicorn", "app.main:app", "--host", "172.31.96.1", "--port", "8086"]
   jabfy-sim:
-    image: jabfy-simulation-jabfy-sim:agent-l
+    image: jabfy-simulation-jabfy-sim:agent-m
     restart: unless-stopped
     networks: [live]
     depends_on: [mosquitto]
