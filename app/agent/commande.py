@@ -84,7 +84,8 @@ def construire_lot(plan, contexte, echelles: dict[str, int]) -> Lot:
         if resultat is None:
             return Lot(MODELE, [], {})
         params, pct = resultat
-        commandes.append({"device_id": cible.device_id, "action": cible.action, "params": params, "delay_ms": 0})
+        commandes.append({"device_id": cible.device_id, "action": cible.action, "params": params,
+                          "delay_ms": cible.attente_ms})
         if pct is not None:
             pourcentages[(cible.device_id, params[PARAM_APPAREIL])] = pct
     return Lot(COMMANDES, commandes, pourcentages)

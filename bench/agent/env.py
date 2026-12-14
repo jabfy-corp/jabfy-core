@@ -74,7 +74,8 @@ class Env:
 
 def trace_depuis_etat(etat, env, demande, duree, erreur=None):
     messages = etat.get("messages", [])
-    outils, jetons, erreurs_outils = [], 0, 0
+    outils, jetons, erreurs_outils, resultats_outils = [], 0, 0, []
+    noms_appels = {c["id"]: c["name"] for m in messages if isinstance(m, AIMessage) for c in m.tool_calls}
     for m in messages:
         if isinstance(m, AIMessage):
             jetons += (m.usage_metadata or {}).get("total_tokens", 0)
@@ -82,6 +83,8 @@ def trace_depuis_etat(etat, env, demande, duree, erreur=None):
                 outils += [{"nom": c["name"], "args": c["args"]} for c in m.tool_calls]
         elif isinstance(m, ToolMessage):
             contenu = str(m.content)
+            if noms_appels.get(m.tool_call_id) not in (None, "commander"):
+                resultats_outils.append({"nom": noms_appels[m.tool_call_id], "contenu": contenu})
             if m.status == "error" or contenu.startswith(OUTILS_ERREUR) or '"verdict": "invalide"' in contenu:
                 erreurs_outils += 1
     verdicts = [{k: e[k] for k in ("device_id", "action", "params", "delay_ms", "verdict", "raison")}
@@ -90,4 +93,4 @@ def trace_depuis_etat(etat, env, demande, duree, erreur=None):
     return {"demande": demande, "outils": outils, "verdicts": verdicts, "transport": list(env.transport),
             "requetes_bus": len(env.requetes), "reponse": str(finals[-1].content) if finals else "",
             "statut": etat.get("statut"), "appels_llm": etat.get("appels_llm", 0), "jetons": jetons,
-            "erreurs_outils": erreurs_outils, "duree_s": round(duree, 2), "erreur": erreur}
+            "erreurs_outils": erreurs_outils, "resultats_outils": resultats_outils, "duree_s": round(duree, 2), "erreur": erreur}

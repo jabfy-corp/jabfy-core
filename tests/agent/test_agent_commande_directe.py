@@ -128,15 +128,15 @@ def test_demande_mixte_la_lecture_nommee_n_est_pas_perdue(monkeypatch):
 def test_refus_du_guard_dans_un_lot_direct_dit_fait_refuse_et_non_tente(monkeypatch):
     from test_agent_react import home
     run, state = lancer(
-        monkeypatch, plan("commander", [cible("lamp_1", "turn_on"), cible("front_door", "unlock"),
-                                        cible("lamp_2", "turn_on")]),
-        maison=home, demande="Allume lamp_1, déverrouille front_door puis allume lamp_2")
+        monkeypatch, plan("commander", [cible("front_door", "unlock"), cible("lamp_1", "turn_on"),
+                                        cible("front_door", "unlock")]),
+        maison=home, demande="Déverrouille front_door, allume lamp_1 puis déverrouille front_door")
     reponse = ReponseAgent.model_validate(state["reponse"])
     assert state["direct"] and run.sent == ["zigbee2mqtt/sim_maison_lamp_1/set"]
     assert [(a.device_id, a.resultat) for a in reponse.appareils] == [
-        ("lamp_1", "executee"), ("front_door", "refusee"), ("lamp_2", "non_tentee")]
+        ("front_door", "refusee"), ("lamp_1", "executee"), ("front_door", "non_tentee")]
     assert reponse.statut == "refuse"
-    for mot in ("Fait", "Refusé", "Non tentée", "Lampe 2"):
+    for mot in ("Fait", "Refusé", "Non tentée", "Porte"):
         assert mot in reponse.message
 
 
