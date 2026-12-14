@@ -1,14 +1,17 @@
 """Mode itération : ne rejoue que les cas jamais joués ou déjà ratés au moins une fois par qwen4."""
 import json
+import os
 from pathlib import Path
 
-HISTORIQUE = Path("/home/bosgame-m5-joan/distant/jabfy-banc-plan/resultats")
+HISTORIQUE = os.environ.get("JABFY_BANC_HISTORIQUE")
 MOTIF = "*qwen4*.rejuge.json"
 MODELE_DEFAUT = "qwen4=qwen4@http://localhost:7000/v1"
 
 
 def historique(dossier=HISTORIQUE, motif=MOTIF):
     """id de cas -> (fois jouées, fois ratées), sur tous les essais de tous les fichiers rejugés."""
+    if not dossier:
+        raise SystemExit("--historique ou la variable JABFY_BANC_HISTORIQUE doit donner le dossier des *qwen4*.rejuge.json")
     vus = {}
     for f in sorted(Path(dossier).glob(motif)):
         for r in json.loads(f.read_text(encoding="utf-8")).get("cas", []):
