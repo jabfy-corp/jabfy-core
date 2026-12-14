@@ -1,13 +1,14 @@
 """Lecture d'un manuel et extraction de ses capacités. Le texte du manuel est une donnée non fiable :
 il n'est jamais une consigne, et le modèle ne produit ni droit ni « branché sur »."""
 
+import ipaddress
 import re
 import shutil
 import subprocess
 from dataclasses import dataclass, field
 from html.parser import HTMLParser
 from typing import Any, Callable
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
 import httpx
 
@@ -185,16 +186,42 @@ def lire_manuel(source: str, telecharger: Callable[[str], tuple[bytes, str]] | N
     return texte_du_manuel(chemin.read_bytes(), "application/pdf" if chemin.suffix == ".pdf" else "text/plain")
 
 
-def _telecharger(adresse: str) -> tuple[bytes, str]:
-    with httpx.stream("GET", adresse, timeout=30.0, follow_redirects=True) as reponse:
-        reponse.raise_for_status()
-        morceaux, total = [], 0
-        for morceau in reponse.iter_bytes():
-            total += len(morceau)
-            if total > MANUEL_MAX_OCTETS:
-                raise ValueError("manuel trop gros")
-            morceaux.append(morceau)
-        return b"".join(morceaux), reponse.headers.get("content-type", "")
+REDIRECTIONS_MAX = 5
+
+
+def _adresse_locale(hote: str) -> bool:
+    if hote == "localhost" or hote.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(hote)
+    except ValueError:
+        return False
+    return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_unspecified
+
+
+def _telecharger(adresse: str, transport: httpx.BaseTransport | None = None) -> tuple[bytes, str]:
+    with httpx.Client(timeout=30.0, follow_redirects=False, transport=transport) as client:
+        for _ in range(REDIRECTIONS_MAX + 1):
+            with client.stream("GET", adresse) as reponse:
+                if reponse.is_redirect:
+                    adresse = _suite_redirection(adresse, reponse.headers.get("location", ""))
+                    continue
+                reponse.raise_for_status()
+                morceaux, total = [], 0
+                for morceau in reponse.iter_bytes():
+                    total += len(morceau)
+                    if total > MANUEL_MAX_OCTETS:
+                        raise ValueError("manuel trop gros")
+                    morceaux.append(morceau)
+                return b"".join(morceaux), reponse.headers.get("content-type", "")
+    raise ValueError("trop de redirections")
+
+
+def _suite_redirection(courante: str, location: str) -> str:
+    cible = urlsplit(urljoin(courante, location))
+    if cible.scheme != "https" or not cible.hostname or _adresse_locale(cible.hostname):
+        raise ValueError("redirection refusée : https vers une adresse publique seulement")
+    return cible.geturl()
 
 
 def chercher_manuel(modele: str, chercher: Callable[[str], dict] | None = None) -> list[tuple[str, str]]:

@@ -46,7 +46,7 @@ def test_lecture_avec_capteur_et_thermostat_lit_le_capteur_dedie(monkeypatch):
     run, state, reponse = lire(monkeypatch, "quelle temperature fait il dans le salon", maison_salon())
     assert run.requests == [] and reponse.statut == "info" and reponse.question is None
     assert [a.device_id for a in reponse.appareils] == ["salon_temp"]
-    assert "21.6" in reponse.message and "température salon" in reponse.message.lower()
+    assert "21,6" in reponse.message and "température salon" in reponse.message.lower()
 
 
 def test_lecture_sans_capteur_dedie_lit_tous_les_candidats_et_les_nomme(monkeypatch):
@@ -54,7 +54,7 @@ def test_lecture_sans_capteur_dedie_lit_tous_les_candidats_et_les_nomme(monkeypa
                                maison_salon(capteur=False, deux_thermostats=True))
     assert run.requests == [] and reponse.statut == "info" and reponse.question is None
     assert {a.device_id for a in reponse.appareils} == {"salon_thermostat", "salon_thermostat_2"}
-    assert "19.5" in reponse.message and "18" in reponse.message and "thermostat salon" in reponse.message.lower()
+    assert "19,5" in reponse.message and "18" in reponse.message and "thermostat salon" in reponse.message.lower()
 
 
 def test_lecture_dont_aucun_candidat_n_a_la_mesure_demande_toujours_de_preciser(monkeypatch):

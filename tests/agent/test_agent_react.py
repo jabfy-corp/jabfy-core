@@ -11,8 +11,10 @@ from app.agent.graphe import config_run, construire_graphe
 from app.core.bus_runtime import BusRuntime
 from app.core.config import DEFAULT_BUS_CONFIG
 from app.core.run_journal import RunJournal
+from app.devices.fiche import DOSSIER_FICHES
 from app.schemas.simulation import SimulationContext
 
+DOSSIER = DOSSIER_FICHES  # un test peut le remplacer par un dossier de fiches d'essai
 NO_PARAMS = {"type": "object", "properties": {}, "additionalProperties": False}
 POWER = [{"action": a, "label": a, "params": NO_PARAMS} for a in ("turn_on", "turn_off")]
 
@@ -60,7 +62,7 @@ def commander(*commandes, call_id="c1"):
 class Run:
     def __init__(self, responses, budget=8, plan_actif=True):
         self.context = home()
-        self.runtime = BusRuntime(load_config(DEFAULT_BUS_CONFIG).policies)
+        self.runtime = BusRuntime(load_config(DEFAULT_BUS_CONFIG).policies, fiches_dir=DOSSIER)
         self.sent = []
         self.runtime.execution.register_transport("zigbee", lambda target, payload: self.sent.append(target))
         self.runtime.register_inventory(self.context)
@@ -71,7 +73,7 @@ class Run:
         self.runtime.bus.subscribe("command.requested", self.requests.append)
         self.model = ScriptedModel(responses=[AIMessage(content="Je réfléchis."), *responses])
         self.graph = construire_graphe(self.model, self.runtime.bus, self.context, InMemorySaver(),
-                                       journal=self.journal, budget_appels=budget, plan_actif=plan_actif)
+                                       journal=self.journal, budget_appels=budget, plan_actif=plan_actif, garde=self.runtime.guard)
 
     def ask(self, text="go"):
         return asyncio.run(self.graph.ainvoke({"messages": [HumanMessage(text)]}, config_run("run")))

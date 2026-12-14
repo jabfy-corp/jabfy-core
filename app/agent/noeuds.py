@@ -22,6 +22,7 @@ from app.agent.prompt import PROMPT_FINAL, PROMPT_PARAMETRES, PROMPT_PLAN, PROMP
 from app.agent.trouver import resoudre, sans_appareil, trouver_appareil
 from app.agent.reponse import (ReponseAgent, SortieModele, brouillon, completer, construire_appareils, lecture_fidele,
                                phrase_lecture, phrase_lot_interrompu, phrase_type, statut_depuis_code, non_tentees)
+from app.agent.reponse import objets_mesures
 from app.core.guard import SOURCE
 from app.schemas.simulation import ModelProposal
 from app.core.sanitize import sanitize_text, sanitize_tree
@@ -156,8 +157,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
     for device in maison_propre["devices"]:
         if device["id"] in fiches_appareils:
             device["alias"] = fiches_appareils[device["id"]].tous_les_alias()
-    mesures = {fiche.id: fiche.feature_of_interest.name for fiche in fiches_appareils.values()
-               if fiche.feature_of_interest is not None}
+    mesures = objets_mesures(fiches_appareils.values())
     echelles = _echelles_luminosite(contexte)
     appareils = {device.id: device for device in contexte.devices}
     pourcentages: dict[tuple[str, int], float] = {}

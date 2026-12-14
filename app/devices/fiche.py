@@ -39,6 +39,15 @@ class ObjetMesure(BaseModel):
     kind: str = ""
     must_stay_on: bool = Field(False, alias="mustStayOn")
     since: date | None = None
+    possessif: Literal["ton", "ta"] = "ton"
+
+
+class Essai(BaseModel):
+    """L'essai réel qui a précédé l'activation : la commande envoyée par le guard, et ce que l'habitant a vu."""
+    model_config = ConfigDict(extra="forbid", populate_by_name=True)
+    action: str = Field(min_length=1)
+    oui: Literal[True]
+    fait_le: date = Field(alias="date")
 
 
 class Fiche(BaseModel):
@@ -52,6 +61,7 @@ class Fiche(BaseModel):
     properties: dict[str, Propriete] = Field(default_factory=dict)
     feature_of_interest: ObjetMesure | None = Field(None, alias="featureOfInterest")
     sources: dict[str, Literal["manuel", "appareil", "habitant"]] = Field(default_factory=dict)
+    essai: Essai | None = None
 
     def tous_les_alias(self) -> list[str]:
         objet = self.feature_of_interest

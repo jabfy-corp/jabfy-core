@@ -12,7 +12,8 @@ from typing import Protocol
 
 from jabfy_guard.risk import classify_risk
 
-from app.devices.fiche import Fiche, ObjetMesure, _refuser_alias_en_double, charger_fiches
+from app.devices.essai import ACTION_ESSAI, essayer
+from app.devices.fiche import Essai, Fiche, ObjetMesure, _refuser_alias_en_double, charger_fiches
 from app.devices.manuel import UNITE_FICHE, VALEUR_MAX, Extraction, convertir
 
 CONTEXTE = "https://www.w3.org/2022/wot/td/v1.1"
@@ -34,7 +35,7 @@ class Habitant(Protocol):
     def dire(self, texte: str) -> None: ...
     def texte(self, cle: str, question: str, defaut: str = "") -> str: ...
     def choisir(self, cle: str, question: str, options: list[tuple[str, str]], defaut: str | None = None) -> str: ...
-    def oui_non(self, cle: str, question: str, defaut: bool = True) -> bool: ...
+    def oui_non(self, cle: str, question: str, defaut: bool | None = True) -> bool | None: ...
 
 
 @dataclass
@@ -54,11 +55,27 @@ def _liste(texte: str) -> list[str]:
     return [m.strip() for m in texte.split(",") if m.strip()]
 
 
+ESSAIS = 3
+
+
 def _choisir(habitant, cle, question, options, defaut=None) -> str:
-    reponse = habitant.choisir(cle, question, options, defaut)
-    if reponse not in {valeur for valeur, _ in options}:
-        raise ChoixInvalide(f"« {reponse} » n'est pas dans la liste proposée.")
-    return reponse
+    """Une faute de frappe repose la question ; après ESSAIS réponses hors liste, la création s'arrête."""
+    for _ in range(ESSAIS):
+        reponse = habitant.choisir(cle, question, options, defaut)
+        if reponse in {valeur for valeur, _ in options}:
+            return reponse
+        habitant.dire(f"« {reponse} » n'est pas dans la liste proposée, choisis l'une des réponses numérotées.")
+    raise ChoixInvalide(f"« {reponse} » n'est pas dans la liste proposée.")
+
+
+def _oui_non(habitant, cle, question) -> bool:
+    """Pas de réponse par défaut : la question est reposée tant qu'il n'y a ni oui ni non."""
+    for _ in range(5):
+        reponse = habitant.oui_non(cle, question, None)
+        if isinstance(reponse, bool):
+            return reponse
+        habitant.dire("Réponds par oui ou non.")
+    raise ChoixInvalide("Pas de réponse par oui ou non.")
 
 
 def creer(inventaire, existantes: list[Fiche], habitant: Habitant, extraction: Extraction | None,
@@ -102,11 +119,12 @@ def creer(inventaire, existantes: list[Fiche], habitant: Habitant, extraction: E
         nom = habitant.texte("objet", "Comment l'appelles-tu (ex. PC) ?").strip()
         if not nom:
             raise ChoixInvalide("Le nom de l'objet branché est obligatoire.")
-        objet = ObjetMesure(
-            name=nom, aliases=_liste(habitant.texte("objet_alias", "Autres noms pour lui, séparés par des virgules ?")),
-            kind=_choisir(habitant, "genre", "De quel genre d'objet s'agit-il ?", list(GENRES), "other"),
-            mustStayOn=habitant.oui_non("doit_rester_allume", f"Ton {nom} doit-il rester allumé ?", False),
-            since=aujourdhui or date.today())
+        alias_objet = _liste(habitant.texte("objet_alias", "Autres noms pour lui, séparés par des virgules ?"))
+        genre = _choisir(habitant, "genre", "De quel genre d'objet s'agit-il ?", list(GENRES), "other")
+        possessif = _choisir(habitant, "possessif", "Dis-tu « ton » ou « ta » pour lui ?", [("ton", "ton"), ("ta", "ta")])
+        reste = _oui_non(habitant, "doit_rester_allume", f"Faut-il que {possessif} {nom} reste toujours en marche ?")
+        objet = ObjetMesure(name=nom, aliases=alias_objet, kind=genre, possessif=possessif, mustStayOn=reste,
+                            since=aujourdhui or date.today())
         sources["featureOfInterest"] = "habitant"
     alias = _liste(habitant.texte("alias", "Comment appelles-tu cet appareil (séparés par des virgules) ?"))
     if alias:
@@ -185,7 +203,7 @@ def _ecrire_atomique(chemin: Path, contenu: str) -> None:
 
 
 def ecrire_brouillon(fiche: Fiche, dossier: Path) -> Path:
-    """Un brouillon est hors du dossier lu par le guard : tant que l'essai réel n'a pas reçu « oui », il ne règle rien."""
+    """Un brouillon est écrit dans `brouillons/`, que le guard ne lit pas : il ne règle rien tant qu'il n'est pas activé."""
     if not IDENTIFIANT_FICHE.match(fiche.id):
         raise ValueError("identifiant de fiche invalide")
     contenu = _json(Fiche.model_validate(json.loads(_json(fiche))))
@@ -194,8 +212,11 @@ def ecrire_brouillon(fiche: Fiche, dossier: Path) -> Path:
     return chemin
 
 
-def activer(fiche_id: str, dossier: Path) -> Path:
-    """Après le « oui » de l'essai réel : revalide la fiche et la place dans le dossier lu par le guard."""
+def activer(fiche_id: str, dossier: Path, contexte, habitant: Habitant, envoyer,
+            aujourdhui: date | None = None) -> Path | None:
+    """Essai réel puis activation : le guard laisse passer la commande « allumer » vers l'appareil, l'habitant dit
+    si elle s'est allumée ; seulement après un « oui », la fiche (avec son essai) rejoint le dossier lu par le guard.
+    Rend None si l'habitant répond « non » : le brouillon reste en place."""
     if not IDENTIFIANT_FICHE.match(fiche_id):
         raise ValueError("identifiant de fiche invalide")
     dossier = Path(dossier)
@@ -204,6 +225,16 @@ def activer(fiche_id: str, dossier: Path) -> Path:
     cible = dossier / f"{fiche_id}.json"
     if cible.exists():
         raise FileExistsError(f"{cible.name} existe déjà")
-    _refuser_alias_en_double([*charger_fiches(dossier), fiche])
+    actives = charger_fiches(dossier)
+    _refuser_alias_en_double([*actives, fiche])
+    if not any(d.id == fiche.id and d.bus is not None for d in contexte.devices):
+        raise ValueError("L'appareil n'existe plus dans la maison : rien n'a été activé.")
+    raison = essayer(fiche, contexte, actives, envoyer)
+    if raison:
+        raise ValueError(f"Essai impossible : {raison}. Rien n'a été activé.")
+    if not _oui_non(habitant, "essai", "S'est-elle allumée ?"):
+        return None
+    fiche = fiche.model_copy(update={"essai": Essai(action=ACTION_ESSAI, oui=True, date=aujourdhui or date.today())})
+    _ecrire_atomique(brouillon, _json(fiche))
     os.replace(brouillon, cible)
     return cible

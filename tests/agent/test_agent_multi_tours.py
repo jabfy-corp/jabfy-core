@@ -69,7 +69,7 @@ def test_oui_apres_une_question_lit_ce_que_la_question_proposait(monkeypatch):
     etat = tour(run, "oui", "r2")
     reponse = ReponseAgent.model_validate(etat["reponse"])
     assert reponse.statut == "info" and [a.device_id for a in reponse.appareils] == ["salon_temp"]
-    assert "21.6" in reponse.message
+    assert "21,6" in reponse.message
     vus = [m.content for m in modele.vus_plan[1] if isinstance(m, (HumanMessage, AIMessage))]
     assert "regarde la temp de la cuisine" in vus and any(QUESTION in str(c) for c in vus) and vus[-1] == "oui"
 
@@ -96,7 +96,7 @@ def test_scenario_de_joan_demande_double_puis_oui(monkeypatch):
     assert premier.statut == "question" and premier.question == question and run.requests == []
     reponse = ReponseAgent.model_validate(tour(run, "oui", "r2")["reponse"])
     assert reponse.statut == "info" and [a.device_id for a in reponse.appareils] == ["salon_temp"]
-    assert "21.6" in reponse.message
+    assert "21,6" in reponse.message
 
 
 def maison_salon_cuisine():

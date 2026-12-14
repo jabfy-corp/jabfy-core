@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -41,8 +42,16 @@ class Terminal:
         return options[int(reponse) - 1][0] if reponse.isdigit() and 1 <= int(reponse) <= len(options) else reponse
 
     def oui_non(self, cle, question, defaut=True):
-        reponse = self.entree(f"{question} [{'O/n' if defaut else 'o/N'}] ").strip().lower()
-        return defaut if not reponse else reponse.startswith(("o", "y"))
+        indice = "o/n" if defaut is None else ("O/n" if defaut else "o/N")
+        while True:
+            reponse = self.entree(f"{question} [{indice}] ").strip().lower()
+            if not reponse and defaut is not None:
+                return defaut
+            if reponse.startswith(("o", "y")):
+                return True
+            if reponse.startswith("n"):
+                return False
+            self.sortie("Réponds par oui ou non.")
 
 
 def _inventaire(args) -> SimulationContext:
@@ -51,6 +60,16 @@ def _inventaire(args) -> SimulationContext:
     reponse = httpx.get(f"{args.simulateur}/api/ai/context", timeout=10.0)
     reponse.raise_for_status()
     return SimulationContext.model_validate(reponse.json())
+
+
+def _envoyer_mqtt(cible, charge):
+    broker = os.getenv("JABFY_MQTT_BROKER", "").strip()
+    if not broker:
+        raise ConnectionError("JABFY_MQTT_BROKER n'est pas défini : impossible d'envoyer la commande d'essai.")
+    from paho.mqtt import publish
+    hote, _, port = broker.rpartition(":")
+    corps = charge if isinstance(charge, (str, bytes)) else json.dumps(charge)
+    publish.single(cible, corps, qos=1, hostname=hote or broker, port=int(port or 1883))
 
 
 def _extraction(args, terminal):
@@ -68,7 +87,7 @@ def _extraction(args, terminal):
     return valider_extraction(brut)
 
 
-def main(argv=None, terminal=None) -> int:
+def main(argv=None, terminal=None, envoyer=None) -> int:
     lecteur = argparse.ArgumentParser(description=__doc__)
     lecteur.add_argument("--inventaire", help="fichier JSON de l'inventaire de la maison")
     lecteur.add_argument("--simulateur", default="http://127.0.0.1:8080")
@@ -80,7 +99,15 @@ def main(argv=None, terminal=None) -> int:
     args = lecteur.parse_args(argv)
     terminal = terminal or Terminal()
     if args.activer:
-        terminal.dire(f"Fiche activée : {activer(args.activer, args.dossier)}")
+        try:
+            chemin = activer(args.activer, args.dossier, _inventaire(args), terminal, envoyer or _envoyer_mqtt)
+        except (ValueError, FileExistsError, ConnectionError) as erreur:
+            terminal.dire(str(erreur))
+            return 1
+        if chemin is None:
+            terminal.dire("Fiche non activée : le brouillon est gardé, rien ne change pour le guard.")
+            return 1
+        terminal.dire(f"Fiche activée : {chemin}")
         return 0
     resultat = creer(_inventaire(args), charger_fiches(args.dossier), terminal, _extraction(args, terminal))
     if resultat.fiche is None:

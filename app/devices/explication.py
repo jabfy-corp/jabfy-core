@@ -23,7 +23,7 @@ def expliquer(fiche: Fiche, modele: str, refus: dict[str, str], ecartes: list[st
         grandeurs = [f"{MESURES.get(nom, nom)}{f' en {p.unit}' if p.unit else ''}"
                      for nom, p in fiche.properties.items()]
         sujet = SUJETS.get(fiche.type, "Cet appareil")
-        cible = f"mesure la consommation de ton {objet.name}" if objet and {"power", "energy"} & set(fiche.properties) \
+        cible = f"mesure la consommation de {objet.possessif} {objet.name}" if objet and {"power", "energy"} & set(fiche.properties) \
             else "mesure"
         lignes.append(f"{sujet} {cible} : {_liste(grandeurs)}, en lecture seule.")
     rester_allume = bool(objet and objet.must_stay_on)
@@ -35,7 +35,7 @@ def expliquer(fiche: Fiche, modele: str, refus: dict[str, str], ecartes: list[st
         if mode == "autonome":
             lignes.append(f"- {titre} : se fait sans te demander.")
         elif mode == "confirmer":
-            raison = f"ton {objet.name} ne doit pas s'arrêter" if rester_allume and action in COUPURES \
+            raison = f"{objet.possessif} {objet.name} ne doit pas s'arrêter" if rester_allume and action in COUPURES \
                 else "c'est ce que tu as choisi"
             lignes.append(f"- {titre} : te demandera confirmation, car {raison}.")
         else:

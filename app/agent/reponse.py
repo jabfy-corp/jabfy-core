@@ -53,6 +53,7 @@ class Appareil(BaseModel):
     resultat: Literal["executee", "refusee", "invalide", "echec", "lu", "non_tentee"]
     raison: str | None = None
     objet_mesure: str | None = None
+    possessif: Literal["ton", "ta"] = "ton"
 
 
 class ReponseAgent(BaseModel):
@@ -69,7 +70,23 @@ def _nombre(valeur: Any) -> bool:
 
 
 def _formater(valeur: Any) -> str:
-    return str(int(valeur)) if isinstance(valeur, float) and valeur.is_integer() else str(valeur)
+    texte = str(int(valeur)) if isinstance(valeur, float) and valeur.is_integer() else str(valeur)
+    return texte.replace(".", ",") if _nombre(valeur) else texte
+
+
+class NomObjet(str):
+    """Nom d'un objet branché, avec le possessif que l'habitant emploie pour lui."""
+    possessif = "ton"
+
+    def __new__(cls, nom: str, possessif: str = "ton"):
+        objet = super().__new__(cls, nom)
+        objet.possessif = possessif
+        return objet
+
+
+def objets_mesures(fiches) -> dict[str, NomObjet]:
+    return {f.id: NomObjet(f.feature_of_interest.name, f.feature_of_interest.possessif)
+            for f in fiches if f.feature_of_interest is not None}
 
 
 def _nom(appareil) -> str:
@@ -87,9 +104,11 @@ def _entree_etat(appareil, cle: str, brut: Any, echelles: dict[str, int],
     if cle == "brightness" and appareil.id in echelles and echelles[appareil.id]:
         valeur = round(brut * 100 / echelles[appareil.id])
         echelle = f"0-{echelles[appareil.id]}"
+    objet = (mesures or {}).get(appareil.id) if cle in MESURES_BRANCHEES else None
     return Appareil(device_id=appareil.id, nom=_nom(appareil), action="lire_etat", grandeur=GRANDEURS[cle],
                     valeur=valeur, unite=UNITES[cle], valeur_appareil=brut, echelle_appareil=echelle,
-                    resultat=LU, objet_mesure=(mesures or {}).get(appareil.id) if cle in MESURES_BRANCHEES else None)
+                    resultat=LU, objet_mesure=str(objet) if objet else None,
+                    possessif=getattr(objet, "possessif", "ton"))
 
 
 MOTS_GRANDEURS = {"temperature": "temperature", "local_temperature": "temperature",
@@ -180,8 +199,14 @@ def _unite_normale(unite: str) -> str:
     return UNITES_ELECTRIQUES.get(unite.lower(), "°C")
 
 
+def _comparable(valeur: float, unite: str) -> tuple[float, str]:
+    """kW et W sont la même grandeur : 0,085 kW vaut 85 W."""
+    return (round(valeur * 1000, 6), "W") if unite == "kW" else (valeur, unite)
+
+
 def _mesures(texte: str) -> set[tuple[float, str]]:
-    return {(float(nombre.replace(",", ".")), _unite_normale(unite)) for nombre, unite in MESURE.findall(texte)}
+    return {_comparable(float(nombre.replace(",", ".")), _unite_normale(unite))
+            for nombre, unite in MESURE.findall(texte)}
 
 
 def _chiffree(entree: Appareil) -> bool:
@@ -190,9 +215,11 @@ def _chiffree(entree: Appareil) -> bool:
 
 def _phrase_mesure(entree: Appareil) -> str:
     """« Ton PC (mesuré par la prise du salon) consomme 85 W. » : la mesure vient de la prise, pas du PC."""
+    feminin = entree.possessif == "ta"
     verbe = "a consommé" if entree.grandeur == "énergie" else "consomme"
     capteur = avec_article(entree.nom)
-    return (f"Ton {entree.objet_mesure} (mesuré par {capteur[0].lower() + capteur[1:]}) "
+    return (f"{entree.possessif.capitalize()} {entree.objet_mesure} "
+            f"({'mesurée' if feminin else 'mesuré'} par {capteur[0].lower() + capteur[1:]}) "
             f"{verbe} {_formater(entree.valeur)} {entree.unite}.")
 
 
@@ -216,8 +243,8 @@ def completer(message: str, appareils: list[Appareil], repli: str = "") -> str:
     """The message is kept only if every figure it gives is a fact and every applied figure is in it;
     otherwise the code's own sentence replaces it whole: `repli` then the value of each applied command or
     reading. A refused or invalid command never gets a value sentence."""
-    connues = {(float(a.valeur), _unite_normale(a.unite)) for a in appareils if _chiffree(a)}
-    attendues = {(float(a.valeur), _unite_normale(a.unite)) for a in appareils
+    connues = {_comparable(float(a.valeur), _unite_normale(a.unite)) for a in appareils if _chiffree(a)}
+    attendues = {_comparable(float(a.valeur), _unite_normale(a.unite)) for a in appareils
                  if a.resultat in APPLIQUEES and _chiffree(a)}
     presentes = _mesures(message)
     if not (presentes - connues) and attendues <= presentes:
