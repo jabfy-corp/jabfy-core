@@ -211,3 +211,26 @@ def test_l_orchestrateur_garde_le_fil_d_une_conversation(monkeypatch):
         asyncio.run(orchestrator._run(Job(run_id, "m", texte, conversation_id="conv-1")))
     reponse = journal.get("r2")["reponse"]
     assert reponse["statut"] == "info" and [a["device_id"] for a in reponse["appareils"]] == ["salon_temp"]
+
+
+def test_l_appareil_choisi_au_tour_precedent_leve_l_ambiguite_du_tour_suivant(monkeypatch):
+    """Voice page 14/12: « la lampe » named both lamps of the house, so the code asked which one again although
+    the previous turn of the same conversation had just settled the salon lamp."""
+    question = "Vouliez-vous parler de la lampe du salon ou de l'éclairage de la cuisine ?"
+    plans = [plan("preciser", question=question), plan("commander", [cible("lamp_1", "turn_on")]),
+             plan("commander", [cible("lamp_1", "turn_on")])]
+    run, _ = run_tours(monkeypatch, plans, maison=maison_salon_cuisine(),
+                       reponses=[AIMessage(content="Fait."), AIMessage(content="Fait.")])
+    tour(run, "Allume la lampe du bureau.", "r1")
+    tour(run, "Oui, je parlais de la lampe du salon.", "r2")
+    etat = tour(run, "Je veux allumer la lampe à 50%.", "r3")
+    reponse = ReponseAgent.model_validate(etat["reponse"])
+    assert reponse.statut != "question", reponse.question
+    assert [e["appareils"] for e in etat["etapes"] if e["type"] == "trouver"] == [["lamp_1"]]
+
+
+def test_sans_tour_precedent_la_lampe_reste_ambigue(monkeypatch):
+    run, _ = run_tours(monkeypatch, [plan("commander", [cible("lamp_1", "turn_on")])], maison=maison_salon_cuisine())
+    reponse = ReponseAgent.model_validate(tour(run, "Je veux allumer la lampe à 50%.", "r1")["reponse"])
+    assert reponse.statut == "question"
+    assert "Éclairage cuisine" in reponse.question

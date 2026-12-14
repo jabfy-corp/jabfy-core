@@ -139,7 +139,9 @@ def _candidats(mots: list[str], index: Index, types_herites: set[str]) -> tuple[
     return trouves, types
 
 
-def resoudre(demande: str, maison: dict) -> Resolution:
+def resoudre(demande: str, maison: dict, fil: list[str] = ()) -> Resolution:
+    """`fil`: devices the previous turns of the conversation settled on; among several candidates, the only one
+    in it is the one meant (« la lampe » right after the salon lamp was chosen)."""
     index = Index(maison)
     segments = [s for s in SEPARATEURS.split(demande.lower()) if s and s.strip()]
     ids: list[str] = []
@@ -155,6 +157,8 @@ def resoudre(demande: str, maison: dict) -> Resolution:
         if not trouves:
             return Resolution("introuvable", [])
         types = types_segment or types
+        if len(trouves) > 1 and not pluriel and len(du_fil := [i for i in trouves if i in fil]) == 1:
+            trouves = du_fil
         if len(trouves) > 1 and not pluriel:
             noms = [index.noms[i] for i in trouves]
             return Resolution("plusieurs", trouves, "Quel appareil voulez-vous dire : "
@@ -205,12 +209,12 @@ def _a_lire(ids: list[str], demande: str, maison: dict) -> list[str]:
     return capteurs or porteurs
 
 
-def trouver_appareil(plan: Plan, demande: str, maison: dict) -> Plan:
+def trouver_appareil(plan: Plan, demande: str, maison: dict, fil: list[str] = ()) -> Plan:
     """Check the model's plan against the request: not found -> the model's own question, else reformulate;
     several -> ask; one -> keep or fix."""
     if plan.intention not in ("commander", "lire"):
         return plan
-    resolution = resoudre(demande, maison)
+    resolution = resoudre(demande, maison, fil)
     if resolution.statut == "introuvable":
         return plan.model_copy(update={"intention": "preciser", "cibles": [],
                                        "question": plan.question or QUESTION_REFORMULER})

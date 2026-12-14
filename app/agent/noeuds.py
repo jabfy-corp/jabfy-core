@@ -163,8 +163,10 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
     pourcentages: dict[tuple[str, int], float] = {}
 
     def contexte_noeud(state: MessagesState) -> dict:
-        """Every turn starts clean; only the messages and the question the agent last asked carry over."""
-        return {"maison": maison, "appels_llm": 0, "statut": "", "lot": [], "courante": None,
+        """Every turn starts clean; only the messages, the question the agent last asked and the devices the
+        conversation last settled on carry over."""
+        precedents = [c["device_id"] for c in (state.get("plan") or {}).get("cibles") or []]
+        return {"appareils_du_fil": precedents or state.get("appareils_du_fil") or [],"maison": maison, "appels_llm": 0, "statut": "", "lot": [], "courante": None,
                 "verdicts": [], "plan": None, "deja_fait": False, "direct": False, "etapes": [{"type": "debut"}],
                 "refuses": [], "non_tentees": [], "question_precedente": (state.get("reponse") or {}).get("question")}
 
@@ -235,7 +237,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         if brut is None:
             return {}
         demande, propose = demande_du_tour(state), Plan.model_validate(brut)
-        trouve = trouver_appareil(propose, demande, maison_propre)
+        trouve = trouver_appareil(propose, demande, maison_propre, state.get("appareils_du_fil") or [])
         if demande != _derniere_demande(state) and trouve.intention == "preciser":
             trouve = propose
         plan = valider_plan(trouve, contexte)

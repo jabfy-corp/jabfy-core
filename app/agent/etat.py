@@ -28,4 +28,5 @@ class MessagesState(TypedDict, total=False):
     refuses: list[str]
     non_tentees: list[dict[str, Any]]
     question_precedente: str | None
+    appareils_du_fil: list[str]
     en_attente: dict[str, Any] | None
