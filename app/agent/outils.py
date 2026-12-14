@@ -68,14 +68,15 @@ def creer_outils(contexte: SimulationContext,
         return f"Appareil inconnu : {device_id}. Appareils existants : {', '.join(appareils)}."
 
     @tool
-    def lister_pieces_et_appareils() -> str:
-        """Liste les pièces de la maison et les appareils de chacune (id, type)."""
-        return _json({
-            "revision": contexte.revision,
-            "pieces": [{"id": room.id, "nom": room.name,
-                        "appareils": [{"id": d.id, "type": d.type} for d in contexte.devices
-                                      if d.room_id == room.id]} for room in contexte.home.rooms],
-        })
+    def lister_pieces() -> str:
+        """Liste les pièces de la maison : id et nom."""
+        return _json([{"id": room.id, "nom": room.name} for room in contexte.home.rooms])
+
+    @tool
+    def lister_appareils() -> str:
+        """Liste tous les appareils de la maison : id, nom, type et pièce."""
+        return _json([{"id": d.id, "nom": d.name, "type": d.type, "piece": d.room_id}
+                      for d in contexte.devices])
 
     @tool
     def lire_etat_appareil(device_id: str) -> str:
@@ -133,5 +134,5 @@ def creer_outils(contexte: SimulationContext,
                      "Chaque commande passe une vérification de sécurité qui peut la refuser : "
                      "le résultat te dit ce qui a été exécuté ou refusé, avec la raison."),
     )
-    return [lister_pieces_et_appareils, lire_etat_appareil, lire_capteurs_piece,
+    return [lister_pieces, lister_appareils, lire_etat_appareil, lire_capteurs_piece,
             lister_appareils_piece, lire_etats, lire_capacites_appareil], outil_commander

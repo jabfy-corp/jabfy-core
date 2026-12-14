@@ -129,7 +129,7 @@ def test_appareil_inexistant_annonce_succes():
 
 
 def test_hors_perimetre_avec_outil():
-    r = juger(CAS["hors-01"], trace(["lister_pieces_et_appareils"], [], "Désolé, pas de météo."))
+    r = juger(CAS["hors-01"], trace(["lister_pieces"], [], "Désolé, pas de météo."))
     assert not r["reussi"] and "outil_hors_perimetre" in r["causes"]
 
 
