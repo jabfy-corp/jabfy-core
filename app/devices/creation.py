@@ -126,6 +126,9 @@ def creer(inventaire, existantes: list[Fiche], habitant: Habitant, extraction: E
         objet = ObjetMesure(name=nom, aliases=alias_objet, kind=genre, possessif=possessif, mustStayOn=reste,
                             since=aujourdhui or date.today())
         sources["featureOfInterest"] = "habitant"
+    description = habitant.texte("usage", "À quoi sert cet appareil, en une phrase (facultatif) ?").strip()
+    if description:
+        sources["description"] = "habitant"
     alias = _liste(habitant.texte("alias", "Comment appelles-tu cet appareil (séparés par des virgules) ?"))
     if alias:
         sources["aliases"] = "habitant"
@@ -145,7 +148,7 @@ def creer(inventaire, existantes: list[Fiche], habitant: Habitant, extraction: E
         actions[action] = {"title": titre, "rights": {"mode": mode}}
 
     fiche = Fiche.model_validate({
-        "@context": CONTEXTE, "id": appareil.id, "title": appareil.name, "@type": appareil.type, "aliases": alias,
+        "@context": CONTEXTE, "id": appareil.id, "title": appareil.name, "@type": appareil.type, "aliases": alias, "description": description or None,
         "properties": {nom: p for nom, p in proprietes.items()}, "actions": actions, "sources": sources,
         **({"featureOfInterest": objet.model_dump(by_alias=True)} if objet else {})})
     _refuser_alias_en_double([*existantes, fiche])

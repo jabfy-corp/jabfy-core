@@ -10,6 +10,7 @@ from app.agent.etat import MessagesState
 from app.agent.guard import construire_sous_graphe_guard
 from app.agent.noeuds import creer_noeuds
 from app.agent.outils import creer_outils
+from app.devices.fiche import DOSSIER_FICHES, charger_fiches
 from app.agent.routes import apres_agir, apres_confirmation, apres_guard, apres_lecture, apres_trouver
 
 BUDGET_APPELS = 8
@@ -24,7 +25,8 @@ def config_run(run_id: str, conversation_id: str | None = None) -> dict:
 
 def construire_graphe(modele, bus, contexte, checkpointer=None, *, journal=None,
                       budget_appels: int = BUDGET_APPELS, plan_actif: bool = True, contexte_courant=None, garde=None):
-    lectures, commander = creer_outils(contexte, contexte_courant)
+    fiches = charger_fiches(getattr(garde, "fiches_dir", DOSSIER_FICHES))
+    lectures, commander = creer_outils(contexte, contexte_courant, fiches)
     noeuds = creer_noeuds(modele, modele.bind_tools([*lectures, commander]), bus, contexte, budget_appels,
                            plan_actif, modele.bind_tools(lectures), garde)
 

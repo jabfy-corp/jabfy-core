@@ -6,8 +6,11 @@ from datetime import date
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.core.sanitize import sanitize_text
+
+DESCRIPTION_MAX = 200
 DOSSIER_FICHES = Path(__file__).resolve().parents[2] / "config" / "devices"
 
 
@@ -62,6 +65,17 @@ class Fiche(BaseModel):
     feature_of_interest: ObjetMesure | None = Field(None, alias="featureOfInterest")
     sources: dict[str, Literal["manuel", "appareil", "habitant"]] = Field(default_factory=dict)
     essai: Essai | None = None
+    description: str | None = Field(None, max_length=DESCRIPTION_MAX)
+
+    @field_validator("description")
+    @classmethod
+    def _description_propre(cls, texte: str | None) -> str | None:
+        if texte is None:
+            return None
+        texte = texte.strip()
+        if sanitize_text(texte, DESCRIPTION_MAX) != texte:
+            raise ValueError("la description ne doit contenir ni retour à la ligne, ni caractère invisible, ni balise")
+        return texte
 
     def tous_les_alias(self) -> list[str]:
         objet = self.feature_of_interest

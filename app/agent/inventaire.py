@@ -179,7 +179,7 @@ def nom_piece(texte: str) -> str:
     return nom_court(texte)
 
 
-def resume_maison(maison: dict) -> str:
+def resume_maison(maison: dict, fiches: dict[str, str] | None = None) -> str:
     pieces = {room["id"]: nom_piece(room["name"]) for room in maison["home"]["rooms"]}
     noms = noms_appareils(maison)
     lignes = []
@@ -188,5 +188,7 @@ def resume_maison(maison: dict) -> str:
         lecture = decrire_lecture(device)
         actions = " ; ".join([*commandes, *([lecture] if lecture else [])]) \
             or "aucune commande, capteur en lecture seule"
-        lignes.append(f"- {device['id']} — {noms[device['id']]} ({pieces[device['room_id']]}) : {actions}")
+        fiche = (fiches or {}).get(device["id"])
+        lignes.append(f"- {device['id']} — {noms[device['id']]} ({pieces[device['room_id']]}) : {actions}"
+                      + (f" — fiche : {fiche}" if fiche else ""))
     return "\n".join(lignes)

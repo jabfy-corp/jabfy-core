@@ -18,6 +18,7 @@ from app.devices.fiche import DOSSIER_FICHES, charger_fiches
 from app.agent.guard import INVALIDE, REFUSEE, EXECUTEE, ECHEC, identifiant_run
 from app.agent.outils import LotDeCommandes
 from app.agent.plan import MESSAGE_INTROUVABLE, Proposition, QUESTION_PRECISER, QUESTION_REFORMULER, Plan, cibles_lecture, etat_atteint, lecture_seule, valider_plan
+from app.devices.resume import resume_fiche
 from app.agent.prompt import PROMPT_FINAL, PROMPT_PARAMETRES, PROMPT_PLAN, PROMPT_REFLEXION, construire_prompt
 from app.agent.trouver import resoudre, sans_appareil, trouver_appareil
 from app.agent.reponse import (ReponseAgent, SortieModele, brouillon, completer, construire_appareils, lecture_fidele,
@@ -152,8 +153,9 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
                  modele_lectures=None, garde=None):
     maison = contexte.model_dump(exclude={"devices": {"__all__": {"bus"}}})
     maison_propre = sanitize_tree(maison)
-    prompt = construire_prompt(maison_propre)
     fiches_appareils = {fiche.id: fiche for fiche in charger_fiches(getattr(garde, "fiches_dir", DOSSIER_FICHES))}
+    resumes = {id_: resume for id_, fiche in fiches_appareils.items() if (resume := resume_fiche(fiche))}
+    prompt = construire_prompt(maison_propre, resumes)
     for device in maison_propre["devices"]:
         if device["id"] in fiches_appareils:
             device["alias"] = fiches_appareils[device["id"]].tous_les_alias()

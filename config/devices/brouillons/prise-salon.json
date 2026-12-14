@@ -3,6 +3,7 @@
   "id": "salon_prise",
   "title": "Prise du salon",
   "@type": "smart_plug",
+  "description": "Alimente mon PC de bureau, qui doit rester allumé pour les sauvegardes de nuit.",
   "aliases": ["prise connectée"],
   "properties": {
     "power": {"title": "Puissance", "type": "number", "unit": "W", "readOnly": true},

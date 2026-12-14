@@ -388,6 +388,7 @@ def test_commande_de_bout_en_bout_avec_un_terminal_scripte(tmp_path, monkeypatch
     monkeypatch.setattr(creer_fiche, "lire_manuel", lambda source: "texte du manuel")
     monkeypatch.setattr(creer_fiche, "extraire_par_agentos", lambda texte: MANUEL_P110)
     reponses = iter(["Tapo P110", "1", "o", "PC", "pc, ordinateur", "1", "1", "o", "prise connectée",
+                     "",  # usage (facultatif)
                      "", "", "", "o",  # les trois droits : réponses vides = valeur proposée
                      "o"])  # « S'est-elle allumée ? » à l'activation
     sorties = []
