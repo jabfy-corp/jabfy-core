@@ -49,6 +49,9 @@ def _json(data: Any) -> str:
     return json.dumps(sanitize_tree(data), ensure_ascii=False)
 
 
+MESURES_ELECTRIQUES = {"power", "energy"}
+
+
 def creer_outils(contexte: SimulationContext,
                  contexte_courant: Callable[[], SimulationContext] | None = None) -> tuple[list, StructuredTool]:
     """Return (read tools, commander). The inventory comes from the snapshot taken at run start; state reads
@@ -94,7 +97,7 @@ def creer_outils(contexte: SimulationContext,
         courants = etats_courants()
         return _json([{"id": d.id, "type": d.type, "etat": courants.get(d.id, d).state,
                        "evenements": courants.get(d.id, d).sensor_events}
-                      for d in contexte.devices if d.room_id == room_id and not d.actions])
+                      for d in contexte.devices if d.room_id == room_id and (not d.actions or MESURES_ELECTRIQUES & set(d.state))])
 
     @tool
     def lister_appareils_piece(room_id: str) -> str:

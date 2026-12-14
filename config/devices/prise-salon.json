@@ -1,0 +1,23 @@
+{
+  "@context": "https://www.w3.org/2022/wot/td/v1.1",
+  "id": "salon_prise",
+  "title": "Prise du salon",
+  "@type": "smart_plug",
+  "aliases": ["prise connectée"],
+  "properties": {
+    "power": {"title": "Puissance", "type": "number", "unit": "W", "readOnly": true},
+    "energy": {"title": "Énergie", "type": "number", "unit": "kWh", "readOnly": true}
+  },
+  "featureOfInterest": {
+    "name": "PC",
+    "aliases": ["pc", "ordinateur"],
+    "kind": "computer",
+    "mustStayOn": true,
+    "since": "2026-12-14"
+  },
+  "actions": {
+    "turn_on": {"title": "Allumer", "rights": {"mode": "autonome"}},
+    "turn_off": {"title": "Éteindre", "rights": {"mode": "confirmer"}},
+    "toggle": {"title": "Basculer", "rights": {"mode": "confirmer"}}
+  }
+}

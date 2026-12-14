@@ -7,6 +7,7 @@ from app.schemas.simulation import SimulationContext
 
 ROLE = "core"
 MAX_PER_MINUTE = 60
+COUPURES = ("turn_off", "toggle")
 
 
 def regles_des_fiches(fiches: list[Fiche], context: SimulationContext) -> list[Policy]:
@@ -26,6 +27,12 @@ def regles_des_fiches(fiches: list[Fiche], context: SimulationContext) -> list[P
                 effect="allow" if autonome else "deny", home_id=context.home.id,
                 roles=[ROLE], devices=[fiche.id], actions=[action],
                 **({"max_per_minute": MAX_PER_MINUTE} if autonome else {}),
-                **({"require_confirmation": True} if mode == "confirmer" else {}),
+                **({"require_confirmation": True} if mode == "confirmer" or _ricochet(fiche, action, autonome) else {}),
             ))
     return regles
+
+
+def _ricochet(fiche: Fiche, action: str, autonome: bool) -> bool:
+    """Couper la prise coupe l'objet branché : s'il ne doit pas s'arrêter, la coupure demande une confirmation."""
+    return autonome and action in COUPURES and fiche.feature_of_interest is not None \
+        and fiche.feature_of_interest.must_stay_on

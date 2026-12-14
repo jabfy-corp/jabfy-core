@@ -61,13 +61,17 @@ class Index:
         self.mots_types = {mot: {t for t, fiche in TYPES.items() if mot in fiche.mots}
                            for fiche in TYPES.values() for mot in fiche.mots}
         tous_pieces = set().union(*self.pieces.values()) if self.pieces else set()
-        self.specifiques = {d["id"]: _mots_courts(self._nom_base(d)) - tous_pieces - set(self.mots_types)
-                            - set(MOTS_FAIBLES) for d in self.appareils}
+        self.specifiques = {d["id"]: (_mots_courts(self._nom_base(d)) | self._mots_alias(d)) - tous_pieces
+                            - set(self.mots_types) - set(MOTS_FAIBLES) for d in self.appareils}
         self.types_de = {d["id"]: self._types_de(d) for d in self.appareils}
         self.identifiants = {d["id"]: normaliser(d["id"])[0] for d in self.appareils}
         self.generiques = set(MOTS_GENERIQUES)
         self.connus = (set(self.mots_types) | set(MOTS_FAIBLES) | tous_pieces | NEUTRES | self.generiques
                        | set(self.identifiants.values()) | set().union(*self.specifiques.values(), set()))
+
+    @staticmethod
+    def _mots_alias(device: dict) -> set[str]:
+        return set().union(*(_mots_courts(alias) for alias in device.get("alias") or []), set())
 
     @staticmethod
     def _nom_base(device: dict) -> str:

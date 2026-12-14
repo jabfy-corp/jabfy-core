@@ -137,8 +137,8 @@ def test_fiche_d_un_appareil_absent_est_ignoree():
 
 def test_fiche_du_depot_couvre_toutes_les_actions_de_l_ampoule():
     fiches = charger_fiches(Path(__file__).parents[2] / "config" / "devices")
-    assert {f.id for f in fiches} == {"salon_rgb"}
-    assert set(fiches[0].actions) == set(ACTIONS)
+    assert {f.id for f in fiches} == {"salon_rgb", "salon_prise"}
+    assert set(next(f for f in fiches if f.id == "salon_rgb").actions) == set(ACTIONS)
 
 
 def test_toggle_jamais_refuse_malgre_bus_json(tmp_path):

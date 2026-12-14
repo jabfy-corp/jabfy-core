@@ -13,10 +13,13 @@ from app.agent.inventaire import avec_article, nom_francais
 
 LU = "lu"
 UNITES = {"temperature": "°C", "local_temperature": "°C", "occupied_heating_setpoint": "°C",
-          "humidity": "%", "battery": "%", "brightness": "%", "illuminance": "lux"}
+          "humidity": "%", "battery": "%", "brightness": "%", "illuminance": "lux", "power": "W", "energy": "kWh"}
 GRANDEURS = {"temperature": "température", "local_temperature": "température",
              "occupied_heating_setpoint": "consigne", "humidity": "humidité", "battery": "batterie",
-             "brightness": "luminosité", "illuminance": "luminosité ambiante"}
+             "brightness": "luminosité", "illuminance": "luminosité ambiante", "power": "puissance", "energy": "énergie"}
+MESURES_BRANCHEES = ("power", "energy")
+MOTS_PUISSANCE = ("consomm", "puissance", "watt")
+MOTS_ENERGIE = ("energie", "kwh")
 ETATS = {"ON": "allumée", "OFF": "éteinte", "LOCKED": "verrouillée", "UNLOCKED": "déverrouillée",
          "OPEN": "ouverte", "CLOSED": "fermée", "LOCK": "verrouillée", "UNLOCK": "déverrouillée"}
 STATUTS_CODE = {"completed": "fait", "partial": "refuse", "failed": "refuse", "no_action": "info",
@@ -49,6 +52,7 @@ class Appareil(BaseModel):
     echelle_appareil: str | None = None
     resultat: Literal["executee", "refusee", "invalide", "echec", "lu", "non_tentee"]
     raison: str | None = None
+    objet_mesure: str | None = None
 
 
 class ReponseAgent(BaseModel):
@@ -72,7 +76,8 @@ def _nom(appareil) -> str:
     return nom_francais(appareil.id, appareil.name, getattr(appareil, "type", ""))
 
 
-def _entree_etat(appareil, cle: str, brut: Any, echelles: dict[str, int]) -> Appareil | None:
+def _entree_etat(appareil, cle: str, brut: Any, echelles: dict[str, int],
+                 mesures: dict[str, str] | None = None) -> Appareil | None:
     if cle == "state":
         return Appareil(device_id=appareil.id, nom=_nom(appareil), action="lire_etat", grandeur="état",
                         valeur=ETATS.get(str(brut), str(brut)), valeur_appareil=str(brut), resultat=LU)
@@ -84,7 +89,7 @@ def _entree_etat(appareil, cle: str, brut: Any, echelles: dict[str, int]) -> App
         echelle = f"0-{echelles[appareil.id]}"
     return Appareil(device_id=appareil.id, nom=_nom(appareil), action="lire_etat", grandeur=GRANDEURS[cle],
                     valeur=valeur, unite=UNITES[cle], valeur_appareil=brut, echelle_appareil=echelle,
-                    resultat=LU)
+                    resultat=LU, objet_mesure=(mesures or {}).get(appareil.id) if cle in MESURES_BRANCHEES else None)
 
 
 MOTS_GRANDEURS = {"temperature": "temperature", "local_temperature": "temperature",
@@ -101,15 +106,19 @@ def _retenues(demande: str) -> set[str] | None:
     """Keys the request is about, or None when it names no quantity (then every reading of the device stays)."""
     texte = _sans_accents(demande)
     mots = {mot for mot in MOTS_GRANDEURS.values() if mot in texte}
-    if not mots:
+    energie = any(mot in texte for mot in MOTS_ENERGIE)
+    puissance = not energie and any(mot in texte for mot in MOTS_PUISSANCE)
+    if not mots and not energie and not puissance:
         return None
     cles = {cle for cle, mot in MOTS_GRANDEURS.items() if mot in mots}
+    cles |= {"energy"} if energie else {"power"} if puissance else set()
     if any(mot in texte for mot in MOTS_ETAT):
         cles.add("state")
     return cles
 
 
-def _lectures(messages: list, appareils: dict, echelles: dict[str, int], demande: str = "") -> list[Appareil]:
+def _lectures(messages: list, appareils: dict, echelles: dict[str, int], demande: str = "",
+              mesures: dict[str, str] | None = None) -> list[Appareil]:
     retenues = _retenues(demande)
     sorties = []
     for message in messages:
@@ -126,7 +135,7 @@ def _lectures(messages: list, appareils: dict, echelles: dict[str, int], demande
             for cle, brut in fiche["etat"].items():
                 if retenues is not None and cle not in retenues:
                     continue
-                entree = _entree_etat(appareils[fiche["id"]], cle, brut, echelles)
+                entree = _entree_etat(appareils[fiche["id"]], cle, brut, echelles, mesures)
                 if entree is not None:
                     sorties.append(entree)
     return sorties
@@ -153,17 +162,22 @@ def _commande(verdict: dict, appareils: dict, pourcentages: dict, echelles: dict
 
 
 def construire_appareils(messages: list, etapes: list[dict], appareils: dict, pourcentages: dict,
-                         echelles: dict[str, int], demande: str = "") -> list[Appareil]:
+                         echelles: dict[str, int], demande: str = "",
+                         mesures: dict[str, str] | None = None) -> list[Appareil]:
     commandes = [_commande(e, appareils, pourcentages, echelles) for e in etapes if e["type"] == "verdict"]
-    return [*commandes, *_lectures(messages, appareils, echelles, demande)]
+    return [*commandes, *_lectures(messages, appareils, echelles, demande, mesures)]
 
 
-MESURE = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(°\s*C|°|%|degrés?|lux)", re.IGNORECASE)
+MESURE = re.compile(r"(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(°\s*C|°|%|degrés?|lux|(?:kWh|kW|watts?|W)(?![A-Za-zÀ-ÿ]))",
+                    re.IGNORECASE)
+UNITES_ELECTRIQUES = {"w": "W", "watt": "W", "watts": "W", "kw": "kW", "kwh": "kWh"}
 APPLIQUEES = ("executee", "lu")
 
 
 def _unite_normale(unite: str) -> str:
-    return unite if unite in ("%", "lux") else "°C"
+    if unite in ("%", "lux", "W", "kW", "kWh"):
+        return unite
+    return UNITES_ELECTRIQUES.get(unite.lower(), "°C")
 
 
 def _mesures(texte: str) -> set[tuple[float, str]]:
@@ -174,12 +188,24 @@ def _chiffree(entree: Appareil) -> bool:
     return _nombre(entree.valeur) and entree.unite is not None
 
 
+def _phrase_mesure(entree: Appareil) -> str:
+    """« Ton PC (mesuré par la prise du salon) consomme 85 W. » : la mesure vient de la prise, pas du PC."""
+    verbe = "a consommé" if entree.grandeur == "énergie" else "consomme"
+    capteur = avec_article(entree.nom)
+    return (f"Ton {entree.objet_mesure} (mesuré par {capteur[0].lower() + capteur[1:]}) "
+            f"{verbe} {_formater(entree.valeur)} {entree.unite}.")
+
+
 def _phrase(entree: Appareil) -> str:
+    if entree.objet_mesure:
+        return _phrase_mesure(entree)
     valeur = f"{_formater(entree.valeur)} {entree.unite}" if entree.unite else _formater(entree.valeur)
     return f"{entree.nom} : {entree.grandeur} {valeur}."
 
 
 def _phrase_deja_fait(entree: Appareil) -> str:
+    if entree.objet_mesure:
+        return _phrase_mesure(entree)
     if entree.grandeur == "état":
         return f"{avec_article(entree.nom)} est {entree.valeur}."
     valeur = f"{_formater(entree.valeur)} {entree.unite}" if entree.unite else _formater(entree.valeur)

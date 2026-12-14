@@ -25,6 +25,8 @@ TYPES = {
     "motion_sensor": TypeAppareil("Capteur de mouvement", "le capteur de mouvement", ("capteur", "mouvement", "presence")),
     "door_lock": TypeAppareil("Serrure", "la serrure", ("serrure", "verrou", "porte")),
     "plug": TypeAppareil("Prise", "la prise", ("prise",)),
+    "smart_plug": TypeAppareil("Prise", "la prise", ("prise",)),
+    "rgb_bulb": TypeAppareil("Lampe", "la lampe", ("lampe", "lumiere", "eclairage", "ampoule", "luminaire")),
     "alarm_siren": TypeAppareil("Sirène", "la sirène", ("sirene", "alarme")),
     "temperature_sensor": TypeAppareil("Capteur de température", "le capteur de température", ("capteur",)),
 }
@@ -44,7 +46,8 @@ ACTIONS = {
 }
 LECTURES = {"state": "l'état", "temperature": "la température", "local_temperature": "la température",
             "occupied_heating_setpoint": "la consigne", "humidity": "l'humidité", "battery": "la batterie",
-            "brightness": "la luminosité", "illuminance": "la luminosité ambiante"}
+            "brightness": "la luminosité", "illuminance": "la luminosité ambiante",
+            "power": "la puissance", "energy": "l'énergie"}
 UNITES = {PARAM_POURCENTAGE: "%", "temperature": "°C"}
 TYPES_JSON = {"integer": "entier", "number": "nombre", "string": "texte", "boolean": "vrai/faux"}
 

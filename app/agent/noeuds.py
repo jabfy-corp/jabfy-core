@@ -14,6 +14,7 @@ from app.agent.commande import COMMANDES, MODELE, QUESTION, a_proposer, construi
 from app.agent.conversion import PARAM_APPAREIL, PARAM_POURCENTAGE, convertir_luminosite
 from app.agent.etat import MessagesState
 from app.agent.inventaire import nom_court
+from app.devices.fiche import DOSSIER_FICHES, charger_fiches
 from app.agent.guard import INVALIDE, REFUSEE, EXECUTEE, ECHEC, identifiant_run
 from app.agent.outils import LotDeCommandes
 from app.agent.plan import MESSAGE_INTROUVABLE, Proposition, QUESTION_PRECISER, QUESTION_REFORMULER, Plan, cibles_lecture, etat_atteint, lecture_seule, valider_plan
@@ -151,6 +152,12 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
     maison = contexte.model_dump(exclude={"devices": {"__all__": {"bus"}}})
     maison_propre = sanitize_tree(maison)
     prompt = construire_prompt(maison_propre)
+    fiches_appareils = {fiche.id: fiche for fiche in charger_fiches(getattr(garde, "fiches_dir", DOSSIER_FICHES))}
+    for device in maison_propre["devices"]:
+        if device["id"] in fiches_appareils:
+            device["alias"] = fiches_appareils[device["id"]].tous_les_alias()
+    mesures = {fiche.id: fiche.feature_of_interest.name for fiche in fiches_appareils.values()
+               if fiche.feature_of_interest is not None}
     echelles = _echelles_luminosite(contexte)
     appareils = {device.id: device for device in contexte.devices}
     pourcentages: dict[tuple[str, int], float] = {}
@@ -353,7 +360,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         elif lecture_seule(plan):
             demande = demande_du_tour(state)
             fiches = construire_appareils(_depuis_dernier_humain(state["messages"]), [], appareils, pourcentages,
-                                          echelles, str(demande))
+                                          echelles, str(demande), mesures)
             statut, graphe, message, question = "info", "no_action", phrase_lecture(fiches), None
         elif plan.intention == "preciser":
             fiches, graphe, question = [], "no_action", plan.question
@@ -414,7 +421,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         humains = _depuis_dernier_humain(state["messages"])
         demande = demande_du_tour(state)
         fiches = construire_appareils(humains, [e for e in debut if e["type"] == "verdict"], appareils,
-                                      pourcentages, echelles, demande)
+                                      pourcentages, echelles, demande, mesures)
         interrompu = _non_tentees_direct(state, debut)
         lues = [f for f in fiches if f.resultat == "lu"]
         if brouillon_modele is None and not interrompu:
