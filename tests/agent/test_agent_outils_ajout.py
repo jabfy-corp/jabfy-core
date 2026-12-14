@@ -61,3 +61,13 @@ def test_attente_du_plan_hors_bornes_est_refusee_par_le_schema_du_guard():
         mp.undo()
     assert run.requests == []
     assert "delay_ms" in str(tool_messages(etat)[0].content) and "invalide" in str(tool_messages(etat)[0].content)
+
+
+def test_lire_etats_rend_plusieurs_appareils_en_un_appel():
+    sortie = _lectures()["lire_etats"].invoke({"device_ids": ["lamp_1", "front_door"]})
+    assert "lamp_1" in sortie and "front_door" in sortie and "etat" in sortie
+
+
+def test_lire_etats_signale_les_ids_inconnus_sans_perdre_les_autres():
+    sortie = _lectures()["lire_etats"].invoke({"device_ids": ["lamp_1", "fantome"]})
+    assert "lamp_1" in sortie and "Appareil inconnu : fantome" in sortie
