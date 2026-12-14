@@ -1,8 +1,9 @@
 """Tools the model can call. Reads return sanitized inventory data; commander only declares a batch,
 the guard subgraph is what publishes it."""
 import json
+import os
 from datetime import datetime
-from typing import Any
+from typing import Any, Callable
 
 from langchain_core.tools import StructuredTool, tool
 from langchain_openai import ChatOpenAI
@@ -10,9 +11,16 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.core.sanitize import sanitize_tree
 from app.schemas.simulation import SimulationContext
+from app.simulation.client import SimulationUnavailable
 
 MODELE_DEFAUT = "qwen2.5:1.5b"
 OLLAMA_URL = "http://127.0.0.1:11434/v1"
+
+REFLEXION = {
+    "0": {"reasoning_effort": "none"},
+    "faible": {"thinking_budget_tokens": 64},
+    "moyen": {"thinking_budget_tokens": 256},
+}
 
 
 def priorite_du_moment(consigne: str, heure: int | None = None) -> str:
@@ -26,8 +34,9 @@ def priorite_du_moment(consigne: str, heure: int | None = None) -> str:
 def creer_modele(modele: str = MODELE_DEFAUT, base_url: str = OLLAMA_URL, api_key: str = "ollama",
                  timeout: float | None = None, priorite: str = ""):
     en_tetes = {"X-Task-Priority": priorite_du_moment(priorite)} if priorite else None
+    extra = REFLEXION[os.getenv("JABFY_REFLEXION")] if os.getenv("JABFY_REFLEXION") else None
     return ChatOpenAI(model=modele, base_url=base_url, api_key=api_key, temperature=0, timeout=timeout,
-                      default_headers=en_tetes)
+                      default_headers=en_tetes, extra_body=extra)
 
 
 class Commande(BaseModel):
@@ -50,10 +59,20 @@ def _json(data: Any) -> str:
     return json.dumps(sanitize_tree(data), ensure_ascii=False)
 
 
-def creer_outils(contexte: SimulationContext) -> tuple[list, StructuredTool]:
-    """Return (read tools, commander). Read tools answer from the inventory snapshot taken at run start."""
+def creer_outils(contexte: SimulationContext,
+                 contexte_courant: Callable[[], SimulationContext] | None = None) -> tuple[list, StructuredTool]:
+    """Return (read tools, commander). The inventory comes from the snapshot taken at run start; state reads
+    ask contexte_courant when given, and fall back to the snapshot if the source is unavailable."""
     appareils = {device.id: device for device in contexte.devices}
     pieces = {room.id: room for room in contexte.home.rooms}
+
+    def etats_courants() -> dict[str, Any]:
+        if contexte_courant is None:
+            return appareils
+        try:
+            return {device.id: device for device in contexte_courant().devices}
+        except SimulationUnavailable:
+            return appareils
 
     def inconnu(device_id: str) -> str:
         return f"Appareil inconnu : {device_id}. Appareils existants : {', '.join(appareils)}."
@@ -71,18 +90,40 @@ def creer_outils(contexte: SimulationContext) -> tuple[list, StructuredTool]:
     @tool
     def lire_etat_appareil(device_id: str) -> str:
         """Lit l'état courant d'un appareil (allumé, éteint, verrouillé...)."""
-        device = appareils.get(device_id)
-        if device is None:
+        if device_id not in appareils:
             return inconnu(device_id)
+        device = etats_courants().get(device_id, appareils[device_id])
         return _json({"id": device.id, "type": device.type, "piece": device.room_id, "etat": device.state})
+
+    @tool
+    def lire_etats(device_ids: list[str]) -> str:
+        """Lit l'état courant de plusieurs appareils en un seul appel (liste d'ids)."""
+        courants = etats_courants()
+        lus, inconnus = [], []
+        for device_id in device_ids:
+            if device_id not in appareils:
+                inconnus.append(inconnu(device_id))
+            else:
+                device = courants.get(device_id, appareils[device_id])
+                lus.append({"id": device.id, "type": device.type, "piece": device.room_id, "etat": device.state})
+        return _json({"appareils": lus, "inconnus": inconnus})
 
     @tool
     def lire_capteurs_piece(room_id: str) -> str:
         """Lit les capteurs d'une pièce (mouvement, température...) avec leur état et leurs derniers événements."""
         if room_id not in pieces:
             return f"Pièce inconnue : {room_id}. Pièces existantes : {', '.join(pieces)}."
-        return _json([{"id": d.id, "type": d.type, "etat": d.state, "evenements": d.sensor_events}
+        courants = etats_courants()
+        return _json([{"id": d.id, "type": d.type, "etat": courants.get(d.id, d).state,
+                       "evenements": courants.get(d.id, d).sensor_events}
                       for d in contexte.devices if d.room_id == room_id and not d.actions])
+
+    @tool
+    def lister_appareils_piece(room_id: str) -> str:
+        """Liste les appareils d'une pièce : nom et id seulement, jamais leur état ni leurs événements."""
+        if room_id not in pieces:
+            return f"Pièce inconnue : {room_id}. Pièces existantes : {', '.join(pieces)}."
+        return _json([{"id": d.id, "nom": d.name} for d in contexte.devices if d.room_id == room_id])
 
     @tool
     def lire_capacites_appareil(device_id: str) -> str:
@@ -103,4 +144,4 @@ def creer_outils(contexte: SimulationContext) -> tuple[list, StructuredTool]:
                      "le résultat te dit ce qui a été exécuté ou refusé, avec la raison."),
     )
     return [lister_pieces_et_appareils, lire_etat_appareil, lire_capteurs_piece,
-            lire_capacites_appareil], outil_commander
+            lister_appareils_piece, lire_etats, lire_capacites_appareil], outil_commander

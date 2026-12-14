@@ -22,14 +22,16 @@ class Cible(BaseModel):
     action: str = Field(description="Action voulue (turn_on, turn_off, set_brightness, lire_etat...).")
     valeur: float | int | str | None = Field(None, description="Valeur demandée, null s'il n'y en a pas.")
     unite: str | None = Field(None, description="Unité de la valeur (%, °C), null s'il n'y a pas de valeur.")
+    attente_ms: int = Field(0, description="Pause en millisecondes avant cette commande, 0 s'il n'y en a pas.")
 
 
 class Plan(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    intention: Literal["commander", "lire", "preciser", "hors_maison"] = Field(
-        description="commander pour agir, lire pour une question sur l'état, preciser si la demande "
-                    "est ambiguë, hors_maison si elle ne concerne pas la maison.")
+    intention: Literal["commander", "lire", "decrire", "preciser", "hors_maison"] = Field(
+        description="commander pour agir, lire pour une question sur l'état, decrire pour une question sur "
+                    "la maison elle-même (ses pièces, ses appareils, où se trouve un appareil), preciser si la "
+                    "demande est ambiguë, hors_maison si elle ne concerne pas la maison.")
     demande_comprise: str = Field(description="La demande de l'habitant reformulée en une phrase.")
     cibles: list[Cible] = Field(default_factory=list, description="Appareils visés, [] si aucun.")
     question: str | None = Field(None, description="Question courte à poser si intention = preciser, sinon null.")
@@ -39,7 +41,7 @@ def valider_plan(plan: Plan, contexte) -> Plan:
     inconnus = {c.device_id for c in plan.cibles} - {d.id for d in contexte.devices}
     if plan.intention in ("commander", "lire") and inconnus:
         return plan.model_copy(update={"intention": "preciser", "cibles": [], "question": QUESTION_REFORMULER})
-    if plan.intention == "hors_maison":
+    if plan.intention in ("hors_maison", "decrire"):
         return plan.model_copy(update={"cibles": [], "question": None})
     if plan.intention == "lire":
         cibles = [c.model_copy(update={"action": ACTION_LECTURE, "valeur": None, "unite": None}) for c in plan.cibles]

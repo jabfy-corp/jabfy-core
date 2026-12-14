@@ -20,3 +20,5 @@ class MessagesState(TypedDict, total=False):
     plan: dict[str, Any] | None
     deja_fait: bool
     direct: bool
+    refuses: list[str]
+    non_tentees: list[dict[str, Any]]

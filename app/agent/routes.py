@@ -2,7 +2,7 @@
 from typing import Literal
 
 from app.agent.etat import MessagesState
-from app.agent.plan import Plan, lecture_seule
+from app.agent.plan import Plan, cibles_lecture, lecture_seule
 
 
 def apres_agir(state: MessagesState) -> Literal["maison", "guard", "repondre"]:
@@ -16,13 +16,17 @@ def apres_agir(state: MessagesState) -> Literal["maison", "guard", "repondre"]:
     return "maison"
 
 
-def apres_trouver(state: MessagesState) -> Literal["agir", "repondre"]:
+def apres_trouver(state: MessagesState) -> Literal["lire", "agir", "repondre"]:
     plan = state.get("plan")
     if state.get("deja_fait") or (plan and plan["intention"] in ("preciser", "hors_maison")):
         return "repondre"
-    if plan and lecture_seule(Plan.model_validate(plan)):
-        return "repondre"
+    if plan and cibles_lecture(Plan.model_validate(plan)):
+        return "lire"
     return "agir"
+
+
+def apres_lecture(state: MessagesState) -> Literal["agir", "repondre"]:
+    return "repondre" if lecture_seule(Plan.model_validate(state["plan"])) else "agir"
 
 
 def apres_guard(state: MessagesState) -> Literal["agir", "repondre"]:

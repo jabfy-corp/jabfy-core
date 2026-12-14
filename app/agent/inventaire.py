@@ -118,8 +118,31 @@ def types_du_mot(mot: str) -> set[str]:
     return {t for t, fiche in TYPES.items() if any(m.startswith(mot) or mot.startswith(m) for m in fiche.mots)} if len(mot) > 2 else set()
 
 
+IDENTIFIANTS = {"front_door": "Porte d'entrée", "back_door": "Porte de derrière", "garage_door": "Porte du garage"}
+ARTICLES = {"lampe": "la", "porte": "la", "prise": "la", "serrure": "la", "sirène": "la", "alarme": "l'",
+            "thermostat": "le", "store": "le", "capteur": "le", "volet": "le", "rideau": "le", "radiateur": "le"}
+
+
+def avec_article(nom: str) -> str:
+    """« Lampe 2 » -> « La lampe 2 », « Porte d'entrée » -> « La porte d'entrée »; an unknown noun stays as it is."""
+    premier = nom.split(" ")[0].lower() if nom else ""
+    article = ARTICLES.get(premier)
+    if article is None:
+        return nom
+    corps = nom[0].lower() + nom[1:]
+    return f"{article.capitalize()}{corps}" if article.endswith("'") else f"{article.capitalize()} {corps}"
+
+
+def nom_francais(device_id: str, nom: str | None, type_appareil: str) -> str:
+    """The name shown to the habitant: the device name, or one derived from its id when the name is the id."""
+    nom = nom_court(nom or "")
+    return nom if nom and nom != device_id else nom_depuis_identifiant({"id": device_id, "type": type_appareil})
+
+
 def nom_depuis_identifiant(device: dict) -> str:
     """Human name for a device whose name is its id: « lamp_1 » -> « Lampe 1 », « prise_cafe » -> « Prise cafe »."""
+    if device["id"] in IDENTIFIANTS:
+        return IDENTIFIANTS[device["id"]]
     mots = [m for m in device["id"].split("_") if m]
     if not mots:
         return TYPES[device["type"]].nom if device["type"] in TYPES else device["type"]

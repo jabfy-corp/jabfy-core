@@ -215,7 +215,7 @@ class ActionOrchestrator:
             return
         self._runtime.register_inventory(context)
         graph = construire_graphe(self._agent_model(job.model), self.bus, context, self._checkpointer,
-                                  journal=self._journal)
+                                  journal=self._journal, contexte_courant=self._fetch_context)
         self._journal.update(job.run_id, status="running")
         config = config_run(job.run_id)
         entree = {"messages": [HumanMessage(sanitize_text(job.message, MAX_MESSAGE_LENGTH, multiline=True))]}

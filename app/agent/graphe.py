@@ -1,6 +1,6 @@
 """Graph assembly: construire_graphe(modele, bus, contexte, checkpointer) compiles the agent.
 
-contexte -> reflechir -> trouver -> (agir | repondre); agir -> (maison | guard | repondre); maison returns to agir; guard returns to agir, or goes to repondre
+contexte -> reflechir -> trouver -> (lire | agir | repondre); lire (the code calls the read tool) -> lecture -> (agir | repondre); agir -> (maison | guard | repondre); maison returns to agir; guard returns to agir, or goes to repondre
 when the code wrote the commands itself (commande.py).
 """
 from langgraph.graph import END, START, StateGraph
@@ -10,7 +10,7 @@ from app.agent.etat import MessagesState
 from app.agent.guard import construire_sous_graphe_guard
 from app.agent.noeuds import creer_noeuds
 from app.agent.outils import creer_outils
-from app.agent.routes import apres_agir, apres_guard, apres_trouver
+from app.agent.routes import apres_agir, apres_guard, apres_lecture, apres_trouver
 
 BUDGET_APPELS = 8
 RECURSION_LIMIT = 40
@@ -21,15 +21,17 @@ def config_run(run_id: str) -> dict:
 
 
 def construire_graphe(modele, bus, contexte, checkpointer=None, *, journal=None,
-                      budget_appels: int = BUDGET_APPELS, plan_actif: bool = True):
-    lectures, commander = creer_outils(contexte)
+                      budget_appels: int = BUDGET_APPELS, plan_actif: bool = True, contexte_courant=None):
+    lectures, commander = creer_outils(contexte, contexte_courant)
     noeuds = creer_noeuds(modele, modele.bind_tools([*lectures, commander]), bus, contexte, budget_appels,
-                           plan_actif)
+                           plan_actif, modele.bind_tools(lectures))
 
     constructeur = StateGraph(MessagesState)
     constructeur.add_node("contexte", noeuds["contexte"])
     constructeur.add_node("reflechir", noeuds["reflechir"])
     constructeur.add_node("trouver", noeuds["trouver"])
+    constructeur.add_node("lire", noeuds["lire"])
+    constructeur.add_node("lecture", ToolNode(lectures, handle_tool_errors=True))
     constructeur.add_node("agir", noeuds["agir"])
     constructeur.add_node("maison", ToolNode(lectures, handle_tool_errors=True))
     constructeur.add_node("guard", construire_sous_graphe_guard(bus, contexte, journal))
@@ -37,7 +39,9 @@ def construire_graphe(modele, bus, contexte, checkpointer=None, *, journal=None,
     constructeur.add_edge(START, "contexte")
     constructeur.add_edge("contexte", "reflechir")
     constructeur.add_edge("reflechir", "trouver")
-    constructeur.add_conditional_edges("trouver", apres_trouver, ["agir", "repondre"])
+    constructeur.add_conditional_edges("trouver", apres_trouver, ["lire", "agir", "repondre"])
+    constructeur.add_edge("lire", "lecture")
+    constructeur.add_conditional_edges("lecture", apres_lecture, ["agir", "repondre"])
     constructeur.add_conditional_edges("agir", apres_agir, ["maison", "guard", "repondre"])
     constructeur.add_edge("maison", "agir")
     constructeur.add_conditional_edges("guard", apres_guard, ["agir", "repondre"])

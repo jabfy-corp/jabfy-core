@@ -1,7 +1,9 @@
 """Guard subgraph: the only path from the agent to the bus.
 
 Each command of a batch is validated, delayed, published as command.requested and its verdict read back
-from the bus. The first refusal cancels the rest of the batch; every verdict returns to the model.
+from the bus. A refusal or an invalid command is noted and the next command is checked on its own; a later command on a
+device already refused in the batch is not attempted, and a failure on the bus stops the batch. Every verdict
+returns to the model.
 """
 import asyncio
 import json
@@ -47,9 +49,14 @@ def construire_sous_graphe_guard(bus, contexte: SimulationContext, journal: RunJ
 
     def prendre_commande_suivante(state: MessagesState) -> dict:
         lot = list(state.get("lot", []))
+        refuses = set(state.get("refuses", []))
+        sautees = [c for c in lot if c["device_id"] in refuses]
+        lot = [c for c in lot if c["device_id"] not in refuses]
+        non_tentees = [*state.get("non_tentees", []),
+                       *({"device_id": c["device_id"], "action": c["action"]} for c in sautees)]
         if not lot:
-            return {"courante": None}
-        return {"courante": lot[0], "lot": lot[1:]}
+            return {"courante": None, "lot": [], "non_tentees": non_tentees}
+        return {"courante": lot[0], "lot": lot[1:], "non_tentees": non_tentees}
 
     def verifier_schema_et_capacites(state: MessagesState) -> dict:
         commande = state["courante"]
@@ -75,6 +82,7 @@ def construire_sous_graphe_guard(bus, contexte: SimulationContext, journal: RunJ
             etape.update(status="failed", reason=raison)
         resultat = verdict(commande, INVALIDE, raison)
         return {"verdicts": [*state.get("verdicts", []), resultat], "courante": None,
+                "refuses": [*state.get("refuses", []), commande["device_id"]],
                 "etapes": [{"type": "verdict", **resultat}]}
 
     async def attendre_delai(state: MessagesState) -> dict:
@@ -106,26 +114,31 @@ def construire_sous_graphe_guard(bus, contexte: SimulationContext, journal: RunJ
             fin = verdict(commande, EXECUTEE)
         else:
             fin = verdict(commande, ECHEC, resultat["raw"].get("error"))
-        return {"verdicts": [*state.get("verdicts", []), fin], "courante": None,
+        refuses = state.get("refuses", [])
+        if fin["verdict"] == REFUSEE:
+            refuses = [*refuses, commande["device_id"]]
+        return {"verdicts": [*state.get("verdicts", []), fin], "courante": None, "refuses": refuses,
                 "etapes": [{"type": "verdict", **fin}]}
 
     def renvoyer_verdicts(state: MessagesState) -> dict:
-        annulees = len(state.get("lot", []))
-        contenu = json.dumps({"verdicts": state.get("verdicts", []), "annulees": annulees},
-                             ensure_ascii=False)
+        non_tentees = [*state.get("non_tentees", []),
+                       *({"device_id": c["device_id"], "action": c["action"]} for c in state.get("lot", []))]
+        annulees = len(non_tentees)
+        contenu = json.dumps({"verdicts": state.get("verdicts", []), "annulees": annulees,
+                              "non_tentees": non_tentees}, ensure_ascii=False)
         appels = [call for call in state["messages"][-1].tool_calls]
         return {"messages": [ToolMessage(content=contenu, tool_call_id=call["id"]) for call in appels],
-                "lot": [], "courante": None,
+                "lot": [], "courante": None, "refuses": [], "non_tentees": [],
                 "etapes": [{"type": "lot_termine", "annulees": annulees}]}
 
     def apres_prise(state: MessagesState) -> str:
         return "verifier_schema_et_capacites" if state.get("courante") else "renvoyer_verdicts"
 
     def apres_verification(state: MessagesState) -> str:
-        return "attendre_delai" if state.get("courante") else "renvoyer_verdicts"
+        return "attendre_delai" if state.get("courante") else "prendre_commande_suivante"
 
     def apres_publication(state: MessagesState) -> str:
-        if state["verdicts"][-1]["verdict"] != EXECUTEE:
+        if state["verdicts"][-1]["verdict"] == ECHEC:
             return "renvoyer_verdicts"
         return "prendre_commande_suivante"
 
@@ -139,7 +152,7 @@ def construire_sous_graphe_guard(bus, contexte: SimulationContext, journal: RunJ
     constructeur.add_conditional_edges("prendre_commande_suivante", apres_prise,
                                        ["verifier_schema_et_capacites", "renvoyer_verdicts"])
     constructeur.add_conditional_edges("verifier_schema_et_capacites", apres_verification,
-                                       ["attendre_delai", "renvoyer_verdicts"])
+                                       ["attendre_delai", "prendre_commande_suivante"])
     constructeur.add_edge("attendre_delai", "publier_et_lire_verdict")
     constructeur.add_conditional_edges("publier_et_lire_verdict", apres_publication,
                                        ["prendre_commande_suivante", "renvoyer_verdicts"])
