@@ -21,8 +21,8 @@ def config_run(run_id: str) -> dict:
 
 
 def construire_graphe(modele, bus, contexte, checkpointer=None, *, journal=None,
-                      budget_appels: int = BUDGET_APPELS, plan_actif: bool = True):
-    lectures, commander = creer_outils(contexte)
+                      budget_appels: int = BUDGET_APPELS, plan_actif: bool = True, contexte_courant=None):
+    lectures, commander = creer_outils(contexte, contexte_courant)
     noeuds = creer_noeuds(modele, modele.bind_tools([*lectures, commander]), bus, contexte, budget_appels,
                            plan_actif)
 

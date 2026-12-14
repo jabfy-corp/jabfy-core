@@ -209,7 +209,7 @@ class ActionOrchestrator:
             return
         self._runtime.register_inventory(context)
         graph = construire_graphe(self._agent_model(job.model), self.bus, context, self._checkpointer,
-                                  journal=self._journal)
+                                  journal=self._journal, contexte_courant=self._fetch_context)
         self._journal.update(job.run_id, status="running")
         try:
             state = await graph.ainvoke(
