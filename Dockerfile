@@ -12,7 +12,7 @@ COPY pyproject.toml README.md ./
 COPY app ./app
 COPY config ./config
 
-RUN pip install --no-cache-dir .
+RUN pip install --no-cache-dir . && chown -R jabfy:jabfy /app/config/devices
 
 USER jabfy
 
