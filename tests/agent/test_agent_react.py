@@ -97,13 +97,13 @@ def test_command_is_executed_through_guard():
     assert run.journal.get("run")["steps"][0]["status"] == "executed"
 
 
-def test_refusal_goes_back_to_model_and_cancels_rest_of_batch():
+def test_refusal_goes_back_to_model_and_batch_continues():
     run = Run([commander(("front_door", "unlock"), ("lamp_1", "turn_on")),
                AIMessage(content="La porte reste fermée.")])
     state = run.ask()
     retour = tool_messages(state)[0].content
-    assert '"verdict": "refusee"' in retour and '"annulees": 1' in retour
-    assert run.sent == [] and len(run.requests) == 1
+    assert '"verdict": "refusee"' in retour and '"annulees": 0' in retour
+    assert run.sent == ["zigbee2mqtt/sim_maison_lamp_1/set"] and len(run.requests) == 2
     assert state["statut"] == "partial"
     assert state["messages"][-1].content == "La porte reste fermée."
 
