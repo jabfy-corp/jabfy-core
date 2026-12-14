@@ -43,3 +43,27 @@ def construire_graphe(modele, bus, contexte, checkpointer=None, *, journal=None,
     constructeur.add_conditional_edges("guard", apres_guard, ["agir", "repondre"])
     constructeur.add_edge("repondre", END)
     return constructeur.compile(checkpointer=checkpointer)
+
+
+class _ModeleVide:
+    def bind_tools(self, _outils):
+        return self
+
+
+class _BusVide:
+    def subscribe(self, *_args, **_kwargs) -> None:
+        return None
+
+
+def structure_graphe() -> dict:
+    """Shape of the real compiled graph (guard subgraph unfolded), read from LangGraph itself; no run, no model."""
+    from app.schemas.simulation import SimulationContext
+
+    contexte = SimulationContext.model_validate({
+        "schema_version": 1, "simulation": True, "revision": "structure", "status": "running",
+        "home": {"id": "structure", "name": "structure", "rooms": []}, "devices": []})
+    graphe = construire_graphe(_ModeleVide(), _BusVide(), contexte).get_graph(xray=True)
+    noeuds = [{"id": n.id, "groupe": n.id.split(":")[0] if ":" in n.id else None}
+              for n in graphe.nodes.values()]
+    aretes = [{"source": e.source, "target": e.target, "conditional": bool(e.conditional)} for e in graphe.edges]
+    return {"nodes": noeuds, "edges": aretes}

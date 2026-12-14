@@ -6,6 +6,7 @@ from typing import AsyncIterator
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
+from app.agent.graphe import structure_graphe
 from app.core.run_journal import TERMINAL
 
 router = APIRouter(tags=["runs"])
@@ -49,3 +50,9 @@ async def run_events_json(run_id: str, request: Request) -> list[dict]:
     if events is None:
         raise HTTPException(404, "Unknown run.")
     return events
+
+
+@router.get("/agent/graph")
+async def agent_graph() -> dict:
+    """Structure of the agent graph (nodes, edges, guard subgraph unfolded), read from the compiled LangGraph."""
+    return structure_graphe()
