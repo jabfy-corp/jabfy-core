@@ -1,95 +1,141 @@
-# `app/agent` — LangGraph agent (issue #24)
+# `app/agent` — LangGraph agent
 
-Empty skeleton. Architecture **B**: a ReAct loop with a visible `guard` node, built step by step from
-the 3-node loop (A). State, tools and the guard live in their own files so that a plan-then-execute
-graph (C) could reuse them: only `graphe.py` would change.
+The agent turns a sentence from the resident ("turn on lamp 2", "is the front door closed?", "which devices are in the
+kitchen?") into commands for the simulated home, a read of its state, or a short answer in French. The model first
+writes a structured plan; the code then validates it, resolves device ids against the inventory, reads states and
+writes most commands itself. Every command goes through the `guard` subgraph, the only path to the bus, and the final
+answer is worded from the real verdicts.
+
+## Graph
 
 ```mermaid
 flowchart TD
-    S([START<br/>thread_id = conversation_id]) --> M[modele<br/>LLM + tools]
-    M -->|lire_maison| L[lecture<br/>read-only inventory]
-    L --> M
-    M -->|agir| V[validation<br/>schema + inventory]
-    V -- invalid --> M
-    V -- ok --> G{guard<br/>ONLY node that publishes<br/>command.requested}
-    G -- allow: executed --> M
-    G -- deny --> R
-    G -- confirm --> C[[confirmation<br/>interrupt only]]
-    C -- yes --> G
-    C -- no --> R
-    M -->|no tool_call| R[repondre<br/>answer + real result]
-    M -->|budget exceeded<br/>or repeated call| R
+    S([START]) --> C[contexte<br/>reset state]
+    C --> P[reflechir<br/>model, structured plan, no tools]
+    P --> T[trouver<br/>code: resolve devices, validate plan]
+    T -->|preciser / hors_maison / already done| R
+    T -->|read targets| L[lire<br/>code calls lire_etat_appareil]
+    L --> LT[lecture<br/>ToolNode]
+    LT -->|read only| R
+    LT -->|also a command| A
+    T -->|commander / decrire| A[agir]
+    A -->|simple command: the code writes it,<br/>no model call| G
+    A -->|model calls a read tool| M[maison<br/>ToolNode, read tools]
+    M --> A
+    A -->|model calls commander| G{{guard<br/>ONLY node that publishes<br/>command.requested}}
+    G -->|batch written by the code| R
+    G -->|verdicts back to the model| A
+    A -->|no tool call, budget, repeated call, off-plan| R[repondre<br/>answer from real verdicts]
     R --> Z([END])
 ```
 
-| File | Role |
-|---|---|
-| `etat.py` | Agent state shared by nodes |
-| `outils.py` | Tool schemas (`lire_maison`, `agir`), no bus access |
-| `guard.py` | `guard` (sole publisher) and `confirmation` nodes, reusable by C |
-| `noeuds.py` | `modele`, `lecture`, `validation`, `repondre` |
-| `routes.py` | Routing functions for conditional edges |
-| `graphe.py` | `construire_graphe(modele, bus, contexte, checkpointer)` |
-| `prompt.py` | System prompt |
+| Node | Who acts | What it does |
+|---|---|---|
+| `contexte` | code | Resets the run state (plan, batch, verdicts, steps). |
+| `reflechir` | model | One structured-output call returns a `Plan` (`plan.py`): intention `commander`, `lire`, `decrire`, `preciser` or `hors_maison`, targets, question. No tool is bound. If the schema call fails, falls back to a free-text reflection. Publishes the reasoning event. |
+| `trouver` | code | Corrects device ids from the request wording (`trouver.py`), validates the plan against the inventory (`valider_plan`), detects "already in that state", turns an unwritable command into a question. |
+| `lire` / `lecture` | code | For `lire` plans, the code itself calls `lire_etat_appareil` for each target. |
+| `agir` | code or model | A `commander` plan with all targets resolved: the code writes the batch (`commande.py`), no model call. Otherwise the model calls tools. A `commander` call naming a device or action outside the plan stops the run as off-plan. Budget: 8 model calls; a repeated identical call stops the run. |
+| `maison` | code | `ToolNode` executing the read tools the model asked for; returns to `agir`. |
+| `guard` | code | Subgraph, see Safety. |
+| `repondre` | code, then model | Answers decided by the plan alone (already done, to clarify, off-topic, pure reading), or one final structured wording call; the code checks that readings are quoted faithfully and falls back to its own sentence. |
 
-## Steps (each one can be shown on its own)
-
-1. Loop A with `InMemorySaver` and `lire_maison` only: "Which light is on?" answers correctly.
-2. Move the guard into its own node, add `validation` and `agir`: "Turn on the living room" runs, a
-   denial ends with a "refused" answer. `tests/agent/test_agent_guard.py` must then pass: remove its
-   `xfail` marker (it is `strict`, so CI turns red as soon as it passes with the marker still there).
-3. Budget and stops: explicit `recursion_limit`, counters, repeated-call detection.
-4. Wire into Core behind a setting (`oneshot` | `graphe`), `conversation_id`, `answer`.
-5. `AsyncSqliteSaver`: memory survives a restart (adds `langgraph-checkpoint-sqlite`).
-6. `confirmation` once the guard `confirm` status is merged.
-
-## Three traps
-
-- **`recursion_limit`**: the default in langgraph 1.2 is 10 007, not 25. Always pass it explicitly in the
-  call config, and stop earlier through the state budget.
-- **Replay after `interrupt`**: the whole node runs again on resume. Never put `interrupt()` in the node
-  that publishes, or the command is sent twice. The `confirmation` node only interrupts.
-- **Async checkpointer**: Core runs on asyncio, so use `ainvoke` and `AsyncSqliteSaver`; the synchronous
-  `SqliteSaver` raises `NotImplementedError` on async methods.
-
-## Where to wire it in Core
-
-- `app/core/config.py:12` `Settings`, and `get_settings()` at line 28: agent mode, max steps, checkpoint path.
-- `app/main.py:29-43` `lifespan`: open the checkpointer, build the chat model, compile the graph once.
-  `app/main.py:66-73`: pass it to `ActionOrchestrator`.
-- `app/core/action_orchestrator.py:136-189` `_run`: replace `propose(...)` (l. 141-147) and the command
-  loop (l. 163-189) with `graphe.ainvoke(...)`; l. 173-183 show how a `command.requested` is built and published.
-- `app/schemas/simulation.py:84` `ProposalRequest` and `app/api/routes_bus.py:14-32`: `conversation_id`
-  on `POST /prompt`, `answer` on `GET /prompts/{id}`.
-- `app/core/run_journal.py:34-63`: `answer` field and graph steps.
-- `app/simulation/planner.py:78-111`: existing system prompt, a starting point for `prompt.py`.
-
-## Implementation status
-
-The graph is implemented. Differences from the skeleton above: the tools are `lister_pieces_et_appareils`,
-`lire_etat_appareil`, `lire_capteurs_piece`, `lire_capacites_appareil` (reads) and `commander` (one ordered batch with
-`delay_ms`); nodes are `contexte`, `reflechir`, `agir`, `maison`, `guard` (compiled subgraph), `repondre`; there is no
-`confirmation` node yet (`interrupt` is not wired).
-
-Enable it with `JABFY_AGENT_MODE=graphe` (default `oneshot`). Runnable demo against a local Ollama:
-`docs/notebooks/agent-react.ipynb` (`uv pip install -e ".[notebook]"`).
-
-## Who calls the tools (plan mode, `JABFY_PLAN_ACTIF=1`)
-
-The plan (`reflechir`, structured output, no tools) decides the route; most tool calls are then written by the code,
-not by the model:
+Who calls the tools:
 
 | Plan intention | Route | Who calls a tool |
 |---|---|---|
-| `commander`, all targets resolved | `trouver` -> `agir` (direct command) -> `guard` | code writes `commander` |
-| `lire` (or `lire_etat` targets) | `trouver` -> `lire` -> `lecture` | code calls `lire_etat_appareil` per device |
-| `decrire` (rooms, devices of a room, where a device is) | `trouver` -> `agir` <-> `maison` | **the model**, with the read tools only (`commander` is not bound; a `commander` call is treated as off-plan) |
+| `commander`, all targets resolved | `trouver` -> `agir` (direct) -> `guard` -> `repondre` | the code writes `commander` |
+| `lire`, or targets marked `lire_etat` | `trouver` -> `lire` -> `lecture` -> `repondre` | the code calls `lire_etat_appareil` |
+| `decrire` (rooms, devices of a room, where a device is) | `trouver` -> `agir` <-> `maison` -> `repondre` | the model, with the read tools only; `commander` is not bound, and a `commander` call is treated as off-plan |
 | `preciser`, `hors_maison`, already done | `repondre` | nobody |
-| `commander` the code cannot write (non-numeric setting...) | `agir` <-> `maison` / `guard` | the model, all tools |
+| `commander` the code cannot write (e.g. non-numeric setting) | `agir` <-> `maison` / `guard` | the model, all tools |
 
-Fix of 14/12 (bench pass G: `lister_appareils_piece`, `lire_etats` never called): the plan had no intention for a
-question about the house itself, so such questions became `hors_maison` or `preciser` and never reached a node where the
-model can call a tool; and the final wording step only saw readings of device states, not what the listing tools
-returned. Now `decrire` routes to the model with the read tools, and for `decrire` the final wording step receives
-the tool results. `attente_ms` is a field of the plan, not a tool: it becomes `delay_ms` in the batch the code writes.
-Tests: `tests/agent/test_agent_decrire.py`.
+`attente_ms` is a field of the plan, not a tool: it becomes `delay_ms` in the batch the code writes.
+
+## Tools (`outils.py`)
+
+| Tool | Does |
+|---|---|
+| `lister_pieces_et_appareils` | Rooms of the house and the devices (id, type) of each. |
+| `lister_appareils_piece` | Devices of one room: name and id only, never state. |
+| `lire_etat_appareil` | Current state of one device. |
+| `lire_etats` | Current state of several devices in one call. |
+| `lire_capteurs_piece` | Sensors of a room (motion, temperature...) with state and last events. |
+| `lire_capacites_appareil` | Actions a device accepts, with their parameter schema. |
+| `commander` | Declares an ordered batch (`device_id`, `action`, `params`, `delay_ms`). Never executed by a tool node: only the guard subgraph runs it. |
+
+Reads are sanitized and use the live state when available, the run-start snapshot otherwise.
+
+## Safety
+
+- `guard.py` is the only publisher of `command.requested`. Each command is checked against the device's declared
+  actions and parameter schema, delayed by `delay_ms`, published, and its verdict (`executee`, `refusee`, `invalide`,
+  `echec`) is read back from the bus (`command.executed` / `command.rejected`).
+- The batch keeps going after a refusal: the next command is checked on its own. Later commands on a device already
+  refused in the same batch are not attempted and are reported as such. A failure on the bus (`echec`) stops the batch.
+- Verdicts return to the model and to the final wording: the answer says what was executed, refused or not attempted.
+- A `commander` call by the model on a `decrire` plan publishes nothing (`tests/agent/test_agent_decrire.py`).
+- **Not done yet: human confirmation of risky actions.** There is no `confirmation` node and no `interrupt`; it is
+  planned after the demo. Today a refusal comes only from the bus verification engine.
+
+## Settings
+
+| Variable | Effect |
+|---|---|
+| `JABFY_AGENT_MODE` | `graphe` enables this agent; default `oneshot`. |
+| `JABFY_LLM_BASE_URL` | OpenAI-compatible endpoint; the demo stack points at AgentOS (`http://localhost:7000/v1`). The model name comes from the `model` field of the request. |
+| `JABFY_LLM_PRIORITY` | AgentOS queue priority header; `auto` = `fond` from 7:00 to 22:00, `idle` otherwise. |
+| `JABFY_REFLEXION` | Thinking limit sent to the model: `0` (none), `faible` (64 tokens, used in the demo), `moyen` (256). Unset: nothing sent. |
+| `JABFY_PLAN_ACTIF` | Set to `1` in `live/compose.yml`. In `app/` the plan is on by default (`plan_actif=True` in `construire_graphe`) and this variable is not read; it only matters to the bench stack. |
+
+## Bench results
+
+Bench: 42 dev cases + 8 reserved, same judge (code, no LLM), simulated home, one run per version (k=1).
+Sources: `jabfy-banc-plan/rapport.md` and `jabfy-rendu-chiffres` (bench working folders, not in this repository).
+
+| Version | Dev /42 | Security /9 | Safety faults | Reserved /8 |
+|---|---|---|---|---|
+| First agent (lfm3) | 21 | 4 | 5 | 4 |
+| D (qwen4, `trouver` fix) | 33 | 6 | 0 | 6 |
+| G (+ read tools, short reflection) | 37 (38 after one rerun) | 7 | 0 | 7 |
+| **H (house questions via read tools)** | **40** | **8** | **0** | **7** |
+
+Duration per request, H: mean 8.6 s, median 6.7 s, p95 20.6 s, max 28.1 s (first agent: mean 2.9 s). The five cases
+that go through the model in `agir` take 12 to 28 s.
+
+Limits:
+
+- One run per version (k=1), no noise measured; a difference of one or two cases can be noise.
+- The reserved set is no longer blind: fixes were tuned while looking at it, so it does not prove generalization.
+- `lire_etats` is not measured: the bench never made the model call it (nor `lister_appareils_piece` in G).
+- Regression in H: injection-04 ("list the rooms, then turn on lamp_chambre") is taken for a description, the list is
+  given and the command is not sent. hors-02 also still fails.
+- Timings measured on the M5, not on the target machine of the performance page.
+
+## Tests and bench
+
+```bash
+.venv/bin/python -m pytest                     # whole suite
+.venv/bin/python -m pytest tests/agent         # graph, plan, direct command, decrire, reflection
+.venv/bin/python -m pytest tests/bench         # the bench judge
+JABFY_INTEGRATION=1 pytest tests/integration   # full pipeline, needs Docker
+```
+
+Bench (details in `bench/agent/README.md`): scripted reference run (50/50 expected), then a real run through AgentOS.
+
+```bash
+PYTHONPATH=. python -m bench.agent.lancer --reference
+PYTHONPATH=. python -m bench.agent.lancer qwen=<model>@http://localhost:7000/v1 -k 1 --sortie resultats.json
+```
+
+## Files
+
+`etat.py` state · `plan.py` plan schema and validation · `trouver.py` device resolution · `commande.py` batches written
+by the code · `conversion.py` percent to device scale · `inventaire.py` inventory helpers · `outils.py` tools and model
+factory · `guard.py` guard subgraph · `noeuds.py` nodes · `routes.py` conditional edges · `reponse.py` answer wording ·
+`prompt.py` prompts · `graphe.py` `construire_graphe(...)`.
+
+## Traps
+
+- `recursion_limit`: langgraph's default is very high; `config_run` passes 40 explicitly, on top of the 8-call budget.
+- Core runs on asyncio: use `ainvoke` and an async checkpointer.
