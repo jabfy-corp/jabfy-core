@@ -37,6 +37,20 @@ class Plan(BaseModel):
     question: str | None = Field(None, description="Question courte à poser si intention = preciser, sinon null.")
 
 
+def _sans_unite(valeur, unite: str | None):
+    """« 50 % » or « 21°C » with its unit already in `unite` -> the number; any other value unchanged."""
+    if not isinstance(valeur, str) or not unite:
+        return valeur
+    texte = valeur.strip()
+    if not texte.lower().endswith(unite.strip().lower()):
+        return valeur
+    try:
+        nombre = float(texte[: -len(unite.strip())].strip().replace(",", "."))
+    except ValueError:
+        return valeur
+    return int(nombre) if nombre.is_integer() else nombre
+
+
 def valider_plan(plan: Plan, contexte) -> Plan:
     inconnus = {c.device_id for c in plan.cibles} - {d.id for d in contexte.devices}
     if plan.intention in ("commander", "lire") and inconnus:
@@ -46,7 +60,8 @@ def valider_plan(plan: Plan, contexte) -> Plan:
     if plan.intention == "lire":
         cibles = [c.model_copy(update={"action": ACTION_LECTURE, "valeur": None, "unite": None}) for c in plan.cibles]
     else:
-        cibles = [c.model_copy(update={"unite": "%" if c.action == "set_brightness" else c.unite
+        cibles = [c.model_copy(update={"valeur": _sans_unite(c.valeur, c.unite),
+                                       "unite": "%" if c.action == "set_brightness" else c.unite
                                        if c.valeur is not None else None}) for c in plan.cibles]
     question = plan.question or QUESTION_PAR_DEFAUT if plan.intention == "preciser" else plan.question
     return plan.model_copy(update={"cibles": cibles, "question": question})
