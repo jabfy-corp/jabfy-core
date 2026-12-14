@@ -18,6 +18,7 @@ from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from openai import OpenAIError
 
+from app.agent import raisonnement
 from app.agent.graphe import config_run, construire_graphe
 
 from app.core.bus_runtime import BusRuntime
@@ -38,6 +39,7 @@ class Job:
     model: str
     message: str
     conversation_id: str | None = None
+    reflexion: str | None = None
 
 
 class ActionOrchestrator:
@@ -56,6 +58,7 @@ class ActionOrchestrator:
     ) -> None:
         self._observer = observer
         self._suivis: dict[str, SuiviEtat] = {}
+        self._pensees: dict[str, _Pensee] = {}
         self._agent_model = agent_model
         self._checkpointer = InMemorySaver()
         self._runtime = runtime
@@ -99,7 +102,8 @@ class ActionOrchestrator:
             model, prompt = message.raw.get("model"), message.raw.get("prompt")
             self._journal.create(message.message_id, source="prompt", model=model, request=prompt)
             self._observe(message.message_id, "en_file", model=model, prompt=prompt)
-            self._enqueue(Job(message.message_id, model, prompt, message.raw.get("conversation_id")))
+            self._enqueue(Job(message.message_id, model, prompt, message.raw.get("conversation_id"),
+                                message.raw.get("reflexion")))
         elif message.entity is not None and message.entity.domain == SENSOR_DOMAIN:
             self._on_sensor(message)
 
@@ -148,13 +152,18 @@ class ActionOrchestrator:
             self._journal.update(job.run_id, status="failed", error=str(exc))
             return
         self._runtime.register_inventory(context)
-        graph = construire_graphe(self._agent_model(job.model), self.bus, context, self._checkpointer,
+        modele = self._agent_model(job.model, job.reflexion) if job.reflexion else self._agent_model(job.model)
+        graph = construire_graphe(modele, self.bus, context, self._checkpointer,
                                   journal=self._journal, contexte_courant=self._fetch_context)
         self._journal.update(job.run_id, status="running")
         config = config_run(job.run_id, job.conversation_id)
         entree = {"messages": [HumanMessage(sanitize_text(job.message, MAX_MESSAGE_LENGTH, multiline=True))]}
         self._suivis[job.run_id] = SuiviEtat(entree)
-        self._observe(job.run_id, "debut", model=job.model, etat=self._suivis[job.run_id].etat())
+        self._observe(job.run_id, "debut", model=job.model, reflexion=job.reflexion,
+                      etat=self._suivis[job.run_id].etat())
+        pensee = self._pensees[job.run_id] = _Pensee(lambda noeud, texte: self._observe(
+            job.run_id, "pensee", noeud=noeud, texte=texte), self._clock)
+        jeton = raisonnement.ecouter(pensee.ajouter)
         try:
             async for namespace, mode, payload in graph.astream(
                 entree,
@@ -163,9 +172,14 @@ class ActionOrchestrator:
                 self._observe_stream(job.run_id, namespace, mode, payload)
             state = (await graph.aget_state(config)).values
         except OpenAIError:
+            pensee.vider()
             self._journal.update(job.run_id, status="failed", error="The model backend is unavailable.")
             self._observe(job.run_id, "fin", statut="failed", erreur="The model backend is unavailable.")
             return
+        finally:
+            raisonnement.arreter(jeton)
+            self._pensees.pop(job.run_id, None)
+        pensee.vider()
         self._suivis.pop(job.run_id, None)
         status = state["statut"]
         self._observe(job.run_id, "fin", statut=status, appels_llm=state.get("appels_llm"),
@@ -186,11 +200,16 @@ class ActionOrchestrator:
         if self._observer is None:
             return
         chemin = [part.split(":")[0] for part in namespace]
+        pensee = self._pensees.get(run_id)
         if mode == "tasks":
             if "result" in payload or "error" in payload:
+                if pensee:
+                    pensee.vider()
                 self._observe(run_id, "tache_fin", noeud=payload["name"], tache=payload["id"], chemin=chemin,
                               erreur=payload.get("error"))
             else:
+                if pensee:
+                    pensee.noeud = payload["name"]
                 self._observe(run_id, "tache_debut", noeud=payload["name"], tache=payload["id"], chemin=chemin)
         else:
             suivi = self._suivis.get(run_id)
@@ -199,3 +218,26 @@ class ActionOrchestrator:
                     continue
                 etat, champs = suivi.appliquer(tuple(chemin), maj) if suivi else (None, [])
                 self._observe(run_id, "maj", noeud=noeud, chemin=chemin, maj=maj, champs=champs, etat=etat)
+
+
+class _Pensee:
+    """Regroupe les morceaux de pensée du flux en évènements d'au moins 30 caractères ou 0,25 s."""
+
+    def __init__(self, emettre: Callable[[str, str], None], horloge: Callable[[], float]) -> None:
+        self.noeud = ""
+        self._emettre = emettre
+        self._horloge = horloge
+        self._tampon = ""
+        self._depuis = 0.0
+
+    def ajouter(self, texte: str) -> None:
+        if not self._tampon:
+            self._depuis = self._horloge()
+        self._tampon += texte
+        if len(self._tampon) >= 30 or self._horloge() - self._depuis >= 0.25:
+            self.vider()
+
+    def vider(self) -> None:
+        if self._tampon:
+            texte, self._tampon = self._tampon, ""
+            self._emettre(self.noeud, texte)

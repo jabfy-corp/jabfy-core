@@ -5,9 +5,9 @@ import os
 from typing import Any, Callable
 
 from langchain_core.tools import StructuredTool, tool
-from langchain_openai import ChatOpenAI
 from pydantic import BaseModel, ConfigDict, Field
 
+from app.agent.raisonnement import NIVEAUX, ModeleRaisonnant
 from app.core.sanitize import sanitize_tree
 from app.schemas.simulation import SimulationContext
 from app.simulation.client import SimulationUnavailable
@@ -23,10 +23,14 @@ REFLEXION = {
 
 
 def creer_modele(modele: str = MODELE_DEFAUT, base_url: str = OLLAMA_URL, api_key: str = "ollama",
-                 timeout: float | None = None):
-    extra = REFLEXION[os.getenv("JABFY_REFLEXION")] if os.getenv("JABFY_REFLEXION") else None
-    return ChatOpenAI(model=modele, base_url=base_url, api_key=api_key, temperature=0, timeout=timeout,
-                      extra_body=extra)
+                 timeout: float | None = None, reflexion: str | None = None):
+    """Un niveau choisi pour ce message l'emporte sur JABFY_REFLEXION ; sans niveau, l'environnement décide."""
+    if reflexion is not None:
+        extra = NIVEAUX[reflexion]
+    else:
+        extra = REFLEXION[os.getenv("JABFY_REFLEXION")] if os.getenv("JABFY_REFLEXION") else None
+    return ModeleRaisonnant(model=modele, base_url=base_url, api_key=api_key, temperature=0, timeout=timeout,
+                            extra_body=extra, streaming=True)
 
 
 class Commande(BaseModel):

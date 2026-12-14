@@ -18,7 +18,8 @@ def publish_prompt(payload: ProposalRequest, request: Request) -> str:
     situation = new_message(
         MessageType.USER_SITUATION, adapter="core_api", protocol="http",
         trust_level=TrustLevel.INTERNAL,
-        raw={"prompt": payload.prompt, "model": payload.model, "conversation_id": payload.conversation_id},
+        raw={"prompt": payload.prompt, "model": payload.model, "conversation_id": payload.conversation_id,
+             "reflexion": payload.reflexion},
     )
     request.app.state.bus_runtime.bus.publish(situation)
     return situation.message_id

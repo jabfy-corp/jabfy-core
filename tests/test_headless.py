@@ -1,6 +1,7 @@
 """Headless Core: real VerificationEngine, ExecutionLayer and AuditLog; only MQTT is faked."""
 
 import asyncio
+import gc
 import json
 import sys
 import time
@@ -152,6 +153,7 @@ def test_sequence_total_and_length_are_bounded():
 
 
 def test_user_situation_runs_the_sequence_in_order_and_on_time():
+    gc.collect()  # a full collection landing inside the 50 ms window made this test fail by chance
     async def scenario():
         h = Harness(quinconce())
         h.orchestrator.start()

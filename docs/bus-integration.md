@@ -104,6 +104,11 @@ Optional `conversation_id` (letters, digits and `-`, 64 at most): runs sent with
 LangGraph thread, so a follow-up (« oui ») sees the earlier messages and the question the agent asked.
 Without it, every prompt is a new conversation.
 
+Optional `reflexion` (`aucune`, `faible`, `moyenne`, `elevee`): thinking level for this message only. It maps to the
+model parameters `reasoning_effort: none`, `thinking_budget_tokens` 64, 256, and none (server default). Absent: the
+`JABFY_REFLEXION` setting applies as before. The run stream (`/prompt/stream`) then carries `pensee` events
+(`noeud`, `texte`): the model's real `reasoning_content`, in chunks of at least 30 characters or 0.25 s.
+
 ### `GET /prompts/{prompt_id}`
 
 ```json

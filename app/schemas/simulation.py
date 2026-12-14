@@ -1,6 +1,6 @@
 """Dynamic simulation inventory and proposal-only API contracts."""
 
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, field_validator, model_validator
 
@@ -87,6 +87,7 @@ class ProposalRequest(BaseModel):
     model: str = Field(min_length=1)
     prompt: str = Field(min_length=1)
     conversation_id: str | None = Field(default=None, pattern=r"^[A-Za-z0-9-]{1,64}$")
+    reflexion: Literal["aucune", "faible", "moyenne", "elevee"] | None = None
 
 
 MAX_SEQUENCE_MS = 60_000

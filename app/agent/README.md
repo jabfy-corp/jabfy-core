@@ -84,7 +84,7 @@ Reads are sanitized and use the live state when available, the run-start snapsho
 | Variable | Effect |
 |---|---|
 | `JABFY_LLM_BASE_URL` | OpenAI-compatible endpoint; the demo stack points at AgentOS (`http://localhost:7000/v1`). The model name comes from the `model` field of the request; AgentOS derives the queue priority from that name (`agent-fond`, `agent-idle`), so JABFY has no priority setting. |
-| `JABFY_REFLEXION` | Thinking limit sent to the model: `0` (none), `faible` (64 tokens, used in the demo), `moyen` (256). Unset: nothing sent. |
+| `JABFY_REFLEXION` | Default thinking limit (a request `reflexion` level overrides it): `0` (none), `faible` (64 tokens, used in the demo), `moyen` (256). Unset: nothing sent. |
 
 ## Bench results
 
