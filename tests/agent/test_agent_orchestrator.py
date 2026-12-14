@@ -1,4 +1,4 @@
-"""The orchestrator runs the agent graph when JABFY_AGENT_MODE is 'graphe'."""
+"""The orchestrator always runs the ReAct agent graph."""
 
 import asyncio
 import sys
@@ -24,8 +24,7 @@ def run_job(responses):
     journal.attach(runtime.bus)
     model = ScriptedModel(responses=[AIMessage(content="Je réfléchis."), *responses])
     orchestrator = ActionOrchestrator(
-        runtime, journal, fetch_context=home, llm_client=lambda: None, llm_timeout=5,
-        agent_mode="graphe", agent_model=lambda name: model,
+        runtime, journal, fetch_context=home, agent_model=lambda name: model,
     )
     journal.create("r1", source="prompt", model="m", request="x")
     asyncio.run(orchestrator._run(Job("r1", "m", "Allume le salon")))
