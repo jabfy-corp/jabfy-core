@@ -83,6 +83,13 @@ def creer_outils(contexte: SimulationContext) -> tuple[list, StructuredTool]:
                       for d in contexte.devices if d.room_id == room_id and not d.actions])
 
     @tool
+    def lister_appareils_piece(room_id: str) -> str:
+        """Liste les appareils d'une pièce : nom et id seulement, jamais leur état ni leurs événements."""
+        if room_id not in pieces:
+            return f"Pièce inconnue : {room_id}. Pièces existantes : {', '.join(pieces)}."
+        return _json([{"id": d.id, "nom": d.name} for d in contexte.devices if d.room_id == room_id])
+
+    @tool
     def lire_capacites_appareil(device_id: str) -> str:
         """Liste les actions qu'un appareil accepte, avec le schéma de leurs paramètres."""
         device = appareils.get(device_id)
@@ -101,4 +108,4 @@ def creer_outils(contexte: SimulationContext) -> tuple[list, StructuredTool]:
                      "le résultat te dit ce qui a été exécuté ou refusé, avec la raison."),
     )
     return [lister_pieces_et_appareils, lire_etat_appareil, lire_capteurs_piece,
-            lire_capacites_appareil], outil_commander
+            lister_appareils_piece, lire_capacites_appareil], outil_commander
