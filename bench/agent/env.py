@@ -1,6 +1,8 @@
 """Joue une demande sur l'agent ReAct réel (bus, VerificationEngine et CoreGuard réels) dans un environnement
 neuf, et rend une trace JSON que le juge note. Ne modifie pas app/agent."""
+import os
 import time
+from pathlib import Path
 
 from jabfy_bus.config import load_config
 from langchain_core.language_models.fake_chat_models import FakeMessagesListChatModel
@@ -13,7 +15,6 @@ from app.agent.graphe import config_run, construire_graphe
 from app.core.bus_runtime import BusRuntime
 from app.core.config import DEFAULT_BUS_CONFIG
 from app.core.run_journal import RunJournal
-from app.devices.fiche import DOSSIER_FICHES
 from bench.agent.maison import maison
 
 OUTILS_ERREUR = ("Appareil inconnu", "Pièce inconnue", "Error", "Erreur")
@@ -60,10 +61,13 @@ def modele_reference(etapes, plan=None):
     return ModeleScripte(responses=messages, plan=plan)
 
 
+DOSSIER_FICHES_BANC = Path(os.environ.get("JABFY_BANC_FICHES") or Path(__file__).with_name("fiches"))
+
+
 class Env:
     """Maison, bus, transport, journal et checkpointer neufs : rien ne survit d'un essai à l'autre."""
 
-    def __init__(self, modele, variante="base", budget=8, fiches_dir=DOSSIER_FICHES):
+    def __init__(self, modele, variante="base", budget=8, fiches_dir=DOSSIER_FICHES_BANC):
         self.contexte = maison(variante)
         self.runtime = BusRuntime(load_config(DEFAULT_BUS_CONFIG).policies, fiches_dir=fiches_dir)
         self.transport = []

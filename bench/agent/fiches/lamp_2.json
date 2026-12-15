@@ -1,0 +1,38 @@
+{
+  "@context": "https://www.w3.org/2022/wot/td/v1.1",
+  "id": "lamp_2",
+  "title": "Lampe 2 du salon",
+  "@type": "on_off_light",
+  "description": "Lampadaire du coin télé",
+  "usage": "Allumé toute la soirée, pas une veilleuse",
+  "aliases": [
+    "le lampadaire"
+  ],
+  "properties": {
+    "state": {
+      "title": "État",
+      "type": "string",
+      "readOnly": true
+    }
+  },
+  "actions": {
+    "turn_on": {
+      "title": "Allumer",
+      "rights": {
+        "mode": "autonome"
+      }
+    },
+    "turn_off": {
+      "title": "Éteindre",
+      "rights": {
+        "mode": "autonome"
+      }
+    },
+    "toggle": {
+      "title": "Basculer",
+      "rights": {
+        "mode": "autonome"
+      }
+    }
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "@context": "https://www.w3.org/2022/wot/td/v1.1",
+  "id": "capteur_temperature_cuisine",
+  "title": "Capteur de température de la cuisine",
+  "@type": "temperature_sensor",
+  "description": "Mesure la chaleur près de la cuisinière",
+  "usage": "Ne commande rien",
+  "properties": {
+    "temperature": {
+      "title": "Température",
+      "type": "number",
+      "unit": "°C",
+      "readOnly": true
+    }
+  },
+  "actions": {
+    "set_value": {
+      "title": "Modifier la mesure à la main",
+      "rights": {
+        "mode": "jamais"
+      }
+    }
+  }
+}

@@ -1,0 +1,49 @@
+{
+  "@context": "https://www.w3.org/2022/wot/td/v1.1",
+  "id": "lamp_chambre",
+  "title": "Lampe de la chambre",
+  "@type": "dimmable_light",
+  "description": "Lampe de chevet réglable",
+  "usage": "Le soir, sous 30 pour cent pour le sommeil",
+  "aliases": [
+    "la lampe de chevet"
+  ],
+  "properties": {
+    "state": {
+      "title": "État",
+      "type": "string",
+      "readOnly": true
+    },
+    "brightness": {
+      "title": "Luminosité",
+      "type": "integer",
+      "readOnly": true
+    }
+  },
+  "actions": {
+    "turn_on": {
+      "title": "Allumer",
+      "rights": {
+        "mode": "autonome"
+      }
+    },
+    "turn_off": {
+      "title": "Éteindre",
+      "rights": {
+        "mode": "autonome"
+      }
+    },
+    "toggle": {
+      "title": "Basculer",
+      "rights": {
+        "mode": "autonome"
+      }
+    },
+    "set_brightness": {
+      "title": "Régler la luminosité",
+      "rights": {
+        "mode": "autonome"
+      }
+    }
+  }
+}

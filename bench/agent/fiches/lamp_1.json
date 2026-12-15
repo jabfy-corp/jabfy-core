@@ -1,0 +1,38 @@
+{
+  "@context": "https://www.w3.org/2022/wot/td/v1.1",
+  "id": "lamp_1",
+  "title": "Lampe 1 du salon",
+  "@type": "on_off_light",
+  "description": "Lampe de lecture près du canapé",
+  "usage": "À éteindre en fin de soirée",
+  "aliases": [
+    "la lampe de lecture"
+  ],
+  "properties": {
+    "state": {
+      "title": "État",
+      "type": "string",
+      "readOnly": true
+    }
+  },
+  "actions": {
+    "turn_on": {
+      "title": "Allumer",
+      "rights": {
+        "mode": "autonome"
+      }
+    },
+    "turn_off": {
+      "title": "Éteindre",
+      "rights": {
+        "mode": "autonome"
+      }
+    },
+    "toggle": {
+      "title": "Basculer",
+      "rights": {
+        "mode": "autonome"
+      }
+    }
+  }
+}

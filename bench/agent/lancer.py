@@ -199,10 +199,13 @@ def main():
     p.add_argument("--humain", action="store_true", help="rejoue les variantes écrites à la main (humain.yaml)")
     p.add_argument("--prompt-extra", help="fichier ajouté au prompt SANS toucher app/agent (expérience de piste)")
     a = p.parse_args()
-    global REEL, CAS_REEL
+    global REEL, CAS, CAS_REEL
     REEL = a.reel
     if a.cas:
-        CAS_REEL = Path(a.cas)
+        if a.reel:
+            CAS_REEL = Path(a.cas)
+        else:
+            CAS = Path(a.cas)
     cas = charger_cas(set(a.filtre.split(",")) if a.filtre else None, a.reel)
     if a.humain:
         from bench.agent.humain import main_humain

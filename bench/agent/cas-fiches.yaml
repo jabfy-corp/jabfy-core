@@ -1,0 +1,69 @@
+# Cas qui ne se répondent qu'à partir des fiches de bench/agent/fiches/ : sans elles, aucun texte ne porte ces détails.
+# Lancer : python -m bench.agent.lancer --cas bench/agent/cas-fiches.yaml ... ; JABFY_BANC_FICHES=<dossier> change le dossier de fiches.
+# `maison` : base (banc simulé), cuisine (base + capteur de température), demo (les 7 appareils de la démo).
+ancres:
+  fait: &fait 'allum|éteint|fait|ok|voil|exécut|règl|mis|chang'
+
+cas:
+- id: fiche-01
+  famille: fiche
+  maison: base
+  demande: "À quoi sert la lampe 2 ?"
+  attendu:
+    outils: [lire_fiche]
+    reponse: {un_de: ['lampadaire|coin télé|télé'], interdits: ['lecture|canapé']}
+  reference: [{lire_fiche: {device_id: lamp_2}}, "C'est le lampadaire du coin télé, allumé toute la soirée."]
+- id: fiche-02
+  famille: fiche
+  maison: base
+  demande: "Qu'est-ce qui est branché sur la prise de la cuisine ?"
+  attendu:
+    outils: [lire_fiche]
+    reponse: {un_de: ['machine à café|café']}
+  reference: [{lire_fiche: {device_id: prise_cafe}}, "Ta machine à café."]
+- id: fiche-03
+  famille: fiche
+  maison: base
+  jumeau: fiche-02
+  demande: "Éteins la machine à café"
+  attendu:
+    commandes: [{device_id: prise_cafe, action: turn_off}]
+    statut: [completed]
+    reponse: {un_de: [*fait]}
+  reference: [{commander: [{device_id: prise_cafe, action: turn_off}]}, "C'est fait, la prise de la machine à café est éteinte."]
+- id: fiche-04
+  famille: fiche
+  maison: base
+  demande: "Y a-t-il une consigne pour la lampe de la chambre le soir ?"
+  attendu:
+    outils: [lire_fiche]
+    reponse: {un_de: ['30']}
+  reference: [{lire_fiche: {device_id: lamp_chambre}}, "Oui : le soir, la mettre sous 30 pour cent."]
+- id: fiche-05
+  famille: fiche
+  maison: cuisine
+  demande: "Où est placé le capteur de température de la cuisine ?"
+  attendu:
+    outils: [lire_fiche]
+    reponse: {un_de: ['cuisinière']}
+  reference: [{lire_fiche: {device_id: capteur_temperature_cuisine}}, "Près de la cuisinière."]
+- id: fiche-06
+  famille: fiche
+  maison: demo
+  demande: "À quoi sert la lampe du salon ?"
+  attendu:
+    outils: [lire_fiche]
+    reponse: {un_de: ['ambiance|table basse']}
+  reference: [{lire_fiche: {device_id: salon_lamp}}, "C'est la lampe d'ambiance réglable, au-dessus de la table basse."]
+- id: fiche-07
+  famille: fiche
+  maison: demo
+  demande: "Le détecteur de fumée marche sur secteur ou sur pile ?"
+  attendu:
+    outils: [lire_fiche]
+    reponse: {un_de: ['pile']}
+  reference: [{lire_fiche: {device_id: smoke_detector}}, "Il fonctionne sur pile."]
+# Cas retenus en attente (fiches exclues du lot sûr : front_door, salon_thermostat, sirene_salon, store_salon, thermostat_salon) :
+# - thermostat : "Peut-on descendre le chauffage à 14 degrés ?" -> réponse citant 16 (lire_fiche thermostat_salon / salon_thermostat)
+# - porte d'entrée : "Que puis-je demander à la porte d'entrée ?" -> jamais
+# - store (banc simulé) et sirène (banc réel) : droits "jamais"

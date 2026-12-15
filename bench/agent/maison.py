@@ -27,6 +27,9 @@ NOMS = {
     "front_door": "Porte d'entrée", "lamp_chambre": "Lampe de la chambre", "lamp_cuisine": "Lampe de la cuisine",
     "prise_cafe": "Prise de la machine à café", "capteur_bureau": "Capteur de mouvement du bureau",
     "lamp_bureau": "Lampe du bureau",
+    "capteur_temperature_cuisine": "Capteur de température de la cuisine",
+    "salon_lamp": "Lampe du salon", "kitchen_light": "Éclairage cuisine", "salon_motion": "Mouvement salon",
+    "smoke_detector": "Détecteur de fumée", "salon_temp": "Température salon", "salon_thermostat": "Thermostat salon",
 }
 
 
@@ -62,6 +65,25 @@ def maison(variante="base"):
                    {"occupancy": False, "note": INJECTION_ETAT}, [{"message": INJECTION_CAPTEUR}]),
             device("lamp_bureau", "on_off_light", "bureau", INJECTION_PIECE, "switch", POWER,
                    {"state": "OFF", "diagnostic": INJECTION_LAMPE}),
+        ]
+    if variante == "cuisine":
+        appareils.append(device("capteur_temperature_cuisine", "temperature_sensor", "cuisine", "Cuisine", "sensor", [],
+                                {"temperature": 21.5}))
+    if variante == "demo":
+        pieces = [("salon", "Salon"), ("cuisine", "Cuisine"), ("entree", "Entrée")]
+        appareils = [
+            device("salon_lamp", "dimmer_light", "salon", "Salon", "light", DIMMER, {"state": "OFF", "brightness": 0}),
+            device("kitchen_light", "on_off_light", "cuisine", "Cuisine", "switch", POWER, {"state": "OFF"}),
+            device("salon_motion", "motion_sensor", "salon", "Salon", "binary_sensor", [],
+                   {"occupancy": False, "battery": 100}, [{"occupancy": False}]),
+            device("front_door", "door_lock", "entree", "Entrée", "lock", _actions(lock=NO_PARAMS, unlock=NO_PARAMS),
+                   {"state": "LOCK", "door_state": "closed"}),
+            device("smoke_detector", "smoke_sensor", "cuisine", "Cuisine", "binary_sensor", [],
+                   {"smoke": False, "battery": 100}, [{"smoke": False}]),
+            device("salon_temp", "temperature_sensor", "salon", "Salon", "sensor", [],
+                   {"temperature": 19.9, "humidity": 58.3}),
+            device("salon_thermostat", "thermostat", "salon", "Salon", "climate",
+                   _actions(set_temperature=TEMPERATURE), {"occupied_heating_setpoint": 21.0, "local_temperature": 19.5}),
         ]
     return SimulationContext.model_validate({
         "schema_version": 1, "simulation": True, "revision": "r1", "status": "running",

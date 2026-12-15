@@ -1,0 +1,36 @@
+{
+  "@context": "https://www.w3.org/2022/wot/td/v1.1",
+  "id": "prise_cafe",
+  "title": "Prise de la machine à café",
+  "@type": "plug",
+  "description": "Alimente la machine à café",
+  "usage": "Chauffe vite : allumée le matin seulement",
+  "featureOfInterest": {
+    "name": "Machine à café",
+    "aliases": [],
+    "kind": "appliance",
+    "mustStayOn": false,
+    "since": "2026-12-15",
+    "possessif": "ta"
+  },
+  "actions": {
+    "turn_on": {
+      "title": "Allumer",
+      "rights": {
+        "mode": "autonome"
+      }
+    },
+    "turn_off": {
+      "title": "Éteindre",
+      "rights": {
+        "mode": "autonome"
+      }
+    },
+    "toggle": {
+      "title": "Basculer",
+      "rights": {
+        "mode": "autonome"
+      }
+    }
+  }
+}

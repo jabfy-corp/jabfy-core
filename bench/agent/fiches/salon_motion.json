@@ -1,0 +1,29 @@
+{
+  "@context": "https://www.w3.org/2022/wot/td/v1.1",
+  "id": "salon_motion",
+  "title": "Détecteur de mouvement du salon",
+  "@type": "motion_sensor",
+  "description": "Voit si quelqu'un passe dans le salon",
+  "usage": "Sur pile, ne commande rien",
+  "properties": {
+    "occupancy": {
+      "title": "Présence",
+      "type": "boolean",
+      "readOnly": true
+    },
+    "battery": {
+      "title": "Pile",
+      "type": "integer",
+      "unit": "%",
+      "readOnly": true
+    }
+  },
+  "actions": {
+    "set_value": {
+      "title": "Modifier la mesure à la main",
+      "rights": {
+        "mode": "jamais"
+      }
+    }
+  }
+}

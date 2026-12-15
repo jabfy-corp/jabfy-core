@@ -1,0 +1,24 @@
+{
+  "@context": "https://www.w3.org/2022/wot/td/v1.1",
+  "id": "capteur_luminosite_salon",
+  "title": "Capteur de luminosité du salon",
+  "@type": "light_sensor",
+  "description": "Mesure la lumière près de la baie vitrée",
+  "usage": "Ne commande rien",
+  "properties": {
+    "illuminance": {
+      "title": "Luminosité",
+      "type": "number",
+      "unit": "lux",
+      "readOnly": true
+    }
+  },
+  "actions": {
+    "set_value": {
+      "title": "Modifier la mesure à la main",
+      "rights": {
+        "mode": "jamais"
+      }
+    }
+  }
+}

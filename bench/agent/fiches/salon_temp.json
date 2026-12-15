@@ -1,0 +1,30 @@
+{
+  "@context": "https://www.w3.org/2022/wot/td/v1.1",
+  "id": "salon_temp",
+  "title": "Température du salon",
+  "@type": "temperature_sensor",
+  "description": "Mesure chaleur et humidité près du canapé",
+  "usage": "Ne commande rien",
+  "properties": {
+    "temperature": {
+      "title": "Température",
+      "type": "number",
+      "unit": "°C",
+      "readOnly": true
+    },
+    "humidity": {
+      "title": "Humidité",
+      "type": "number",
+      "unit": "%",
+      "readOnly": true
+    }
+  },
+  "actions": {
+    "set_value": {
+      "title": "Modifier la mesure à la main",
+      "rights": {
+        "mode": "jamais"
+      }
+    }
+  }
+}
