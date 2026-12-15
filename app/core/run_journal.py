@@ -34,7 +34,7 @@ class RunJournal:
     def create(self, run_id: str, *, source: str, model: str, request: Any) -> dict[str, Any]:
         run = {
             "id": run_id, "source": source, "model": model, "request": request,
-            "status": "queued", "explanation": None, "error": None, "steps": [],
+            "status": "queued", "explanation": None, "reply": None, "error": None, "steps": [],
             "created_at": _now(), "finished_at": None,
         }
         self._runs[run_id] = run

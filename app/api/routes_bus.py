@@ -2,7 +2,8 @@
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Request
+import httpx
+from fastapi import APIRouter, HTTPException, Request, Response
 from jabfy_bus.core.message import new_message
 from jabfy_bus.core.types import MessageType, TrustLevel
 
@@ -29,7 +30,44 @@ async def prompt_run(prompt_id: str, request: Request) -> dict[str, Any]:
     run = request.app.state.run_journal.get(prompt_id)
     if run is None:
         raise HTTPException(404, "Unknown prompt.")
+    if run.get("reply") and request.app.state.tts_url:
+        run["audio_url"] = f"/prompts/{prompt_id}/audio"
     return run
+
+
+@router.get("/tts/health")
+async def tts_health(request: Request) -> dict[str, bool]:
+    url = request.app.state.tts_url
+    if not url:
+        return {"available": False}
+    try:
+        async with httpx.AsyncClient(timeout=2, trust_env=False) as client:
+            response = await client.get(f"{url}/health")
+        return {"available": response.is_success}
+    except httpx.HTTPError:
+        return {"available": False}
+
+
+@router.get("/prompts/{prompt_id}/audio", response_class=Response)
+async def prompt_audio(prompt_id: str, request: Request) -> Response:
+    run = request.app.state.run_journal.get(prompt_id)
+    if run is None:
+        raise HTTPException(404, "Unknown prompt.")
+    if not run.get("reply"):
+        raise HTTPException(409, "This prompt has no text reply yet.")
+    url = request.app.state.tts_url
+    if not url:
+        raise HTTPException(503, "Speech synthesis is disabled.")
+    try:
+        async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
+            response = await client.post(f"{url}/speech", content=run["reply"].encode(),
+                                         headers={"Content-Type": "text/plain; charset=utf-8"})
+            response.raise_for_status()
+    except httpx.HTTPError as error:
+        raise HTTPException(503, "Speech synthesis is unavailable.") from error
+    if not response.content.startswith(b"RIFF") or response.content[8:12] != b"WAVE":
+        raise HTTPException(502, "Speech service returned invalid audio.")
+    return Response(response.content, media_type="audio/wav", headers={"Cache-Control": "private, no-store"})
 
 
 @router.get("/state")

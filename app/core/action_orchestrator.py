@@ -18,11 +18,12 @@ from jabfy_bus.core.types import MessageType, TrustLevel
 from app.core.bus_runtime import BusRuntime
 from app.core.errors import LLMClientError
 from app.core.llm_client import LLMClient
+from app.core.replies import executed_reply, information_request, inventory_reply
 from app.core.run_journal import RunJournal
 from app.core.sanitize import sanitize_tree
 from app.schemas.simulation import ProposalRequest, SimulationContext
 from app.simulation.client import SimulationUnavailable
-from app.simulation.planner import InvalidSimulationProposal, propose
+from app.simulation.planner import InvalidSimulationProposal, answer_question, propose
 
 logger = logging.getLogger(__name__)
 
@@ -35,6 +36,7 @@ class Job:
     run_id: str
     model: str
     message: str
+    from_sensor: bool = False
 
 
 class ActionOrchestrator:
@@ -116,7 +118,7 @@ class ActionOrchestrator:
         })
         run_id = str(uuid4())
         self._journal.create(run_id, source="sensor", model=self._headless_model, request=situation)
-        self._enqueue(Job(run_id, self._headless_model, json.dumps(situation, ensure_ascii=False)))
+        self._enqueue(Job(run_id, self._headless_model, json.dumps(situation, ensure_ascii=False), from_sensor=True))
 
     def _enqueue(self, job: Job) -> None:
         try:
@@ -137,6 +139,14 @@ class ActionOrchestrator:
         self._journal.update(job.run_id, status="planning")
         try:
             context = await asyncio.to_thread(self._fetch_context)
+            if not job.from_sensor and information_request(job.message):
+                reply = inventory_reply(job.message, context)
+                if reply is None:
+                    reply = await asyncio.wait_for(asyncio.to_thread(
+                        answer_question, job.model, job.message, context, self._llm_client(),
+                    ), timeout=self._llm_timeout)
+                self._journal.update(job.run_id, status="no_action", reply=reply)
+                return
             self._runtime.register_inventory(context)
             proposal = await asyncio.wait_for(
                 asyncio.to_thread(
@@ -155,11 +165,12 @@ class ActionOrchestrator:
 
         self._publish_reasoning(job, proposal.explanation, len(proposal.commands))
         if not proposal.commands:
-            self._journal.update(job.run_id, status="no_action")
+            self._journal.update(job.run_id, status="no_action", reply="Je n’ai exécuté aucune action.")
             return
 
         self._journal.update(job.run_id, status="running")
         devices = {device.id: device for device in context.devices}
+        confirmations = []
         for command in proposal.commands:
             await asyncio.sleep(command.delay_ms / 1000)
             device = devices[command.device_id]
@@ -168,7 +179,8 @@ class ActionOrchestrator:
             if device.bus is None:
                 step = self._journal.add_step(job.run_id, str(uuid4()), summary)
                 step.update(status="failed", reason="The device has no bus address.")
-                self._journal.update(job.run_id, status="failed", error=step["reason"])
+                self._journal.update(job.run_id, status="failed", error=step["reason"],
+                                     reply=" ".join([*confirmations, f"Commande non transmise à « {device.name} »."]))
                 return
             request = new_message(
                 MessageType.COMMAND_REQUESTED, adapter=ADAPTER, protocol="internal",
@@ -183,10 +195,13 @@ class ActionOrchestrator:
             self.bus.publish(request)
             if step["status"] != "executed":
                 status = "rejected" if step["status"] == "rejected" else "failed"
-                self._journal.update(job.run_id, status=status,
+                outcome = "Commande refusée" if status == "rejected" else "Exécution non confirmée"
+                confirmations.append(f"{outcome} pour « {device.name} ».")
+                self._journal.update(job.run_id, status=status, reply=" ".join(confirmations),
                                      error=step["reason"] or "The bus did not confirm execution.")
                 return
-        self._journal.update(job.run_id, status="completed")
+            confirmations.append(executed_reply(device, command.action, command.params))
+        self._journal.update(job.run_id, status="completed", reply=" ".join(confirmations))
 
     def _publish_reasoning(self, job: Job, explanation: str, count: int) -> None:
         self.bus.publish(new_message(

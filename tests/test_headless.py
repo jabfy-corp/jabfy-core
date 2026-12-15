@@ -17,7 +17,7 @@ from app.core.bus_runtime import BusRuntime
 from app.core.config import DEFAULT_BUS_CONFIG
 from app.core.run_journal import TERMINAL, RunJournal
 from app.main import create_app
-from app.schemas.simulation import ModelProposal, SimulationContext
+from app.schemas.simulation import ModelProposal, SimulationContext, SimulationDevice
 
 NO_PARAMS = {"type": "object", "properties": {}, "additionalProperties": False}
 POWER = [{"action": action, "label": action, "params": NO_PARAMS}
@@ -338,3 +338,79 @@ def test_full_queue_is_refused(api):
     client, app, _ = api
     app.state.action_orchestrator.full = lambda: True
     assert client.post("/prompt", json={"model": "agent", "prompt": "x"}).status_code == 429
+
+
+def test_status_questions_use_telemetry_without_command_publications():
+    context = home_context()
+    context.devices[0].state = {"state": "ON"}
+    context.devices[1].state = {}
+    siren = device("sirene", "alarm_siren", "salon", "alarm", "state", [])
+    siren["state"] = {"state": "armed", "alarm": False}
+    smoke = device("fumee", "smoke_sensor", "salon", "binary_sensor", "smoke", [])
+    smoke["state"] = {"smoke": True}
+    context.devices.extend(SimulationDevice.model_validate(d) for d in (siren, smoke))
+
+    async def scenario():
+        h = Harness(quinconce())
+        h.orchestrator._fetch_context = lambda: context
+        h.orchestrator.start()
+        lights = await h.finish(h.situation("Quelles lampes sont allumées ou éteintes ?"))
+        alarms = await h.finish(h.situation("Dis-moi quelles alarmes sont actives."))
+        armed = await h.finish(h.situation("Quelles alarmes sont armées ?"))
+        await h.orchestrator.stop()
+        assert all(r["status"] == "no_action" and not r["steps"] for r in (lights, alarms, armed))
+        assert "Lampes allumées : lamp_1" in lights["reply"] and "État inconnu : lamp_2" in lights["reply"]
+        assert "fumee" in alarms["reply"] and "sirene" not in alarms["reply"]
+        assert "sirene" in armed["reply"] and "fumee" not in armed["reply"]
+        assert not h.of_type("command.requested")
+        h.llm.propose.assert_not_called()
+    run(scenario)
+
+
+def test_partial_run_only_confirms_successful_steps():
+    async def scenario():
+        h = Harness(json.dumps({"explanation": "Plan", "commands": [
+            command("lamp_1", "turn_on"), command("front_door", "unlock")]}))
+        h.orchestrator.start()
+        result = await h.finish(h.situation())
+        await h.orchestrator.stop()
+        assert result["status"] == "rejected"
+        assert result["reply"] == "J’ai allumé « lamp_1 ». Commande refusée pour « front_door »."
+    run(scenario)
+
+
+def test_qualified_question_is_read_only_even_if_model_returns_a_command():
+    async def scenario():
+        h = Harness(quinconce())
+        h.orchestrator.start()
+        result = await h.finish(h.situation("Quelle est la température du salon ?"))
+        await h.orchestrator.stop()
+        assert result["status"] == "no_action" and not result["steps"]
+        assert not h.of_type("command.requested")
+        assert "salon" in h.llm.propose.call_args.kwargs["system_prompt"]
+    run(scenario)
+
+
+def test_report_on_kitchen_smoke_detector_is_grounded_and_read_only():
+    context = home_context()
+    for room, active in (("salon", False), ("entree", True)):
+        sensor = device(f"smoke_{room}", "smoke_sensor", room, "binary_sensor", "smoke", [])
+        sensor.update(state={"smoke": active, "battery": 87})
+        context.devices.append(SimulationDevice.model_validate(sensor))
+    context.home.rooms[1].name = "Cuisine"
+    context.devices[-1].room_name = "Cuisine"
+
+    async def scenario():
+        h = Harness(quinconce())
+        h.orchestrator._fetch_context = lambda: context
+        h.orchestrator.start()
+        report = await h.finish(h.situation("fait moi un rapport sur le detecteur de fumé cuisine"))
+        assert report["reply"] == "smoke_entree (Cuisine) : fumée détectée, batterie à 87 %."
+        context.devices[-1].state = {}
+        missing = await h.finish(h.situation("Peux-tu me faire un bilan du détecteur de fumée de la cuisine ?"))
+        await h.orchestrator.stop()
+        assert "état de détection inconnu" in missing["reply"]
+        assert "niveau de batterie inconnu" in missing["reply"]
+        h.llm.propose.assert_not_called()
+        assert not h.of_type("command.requested")
+    run(scenario)
