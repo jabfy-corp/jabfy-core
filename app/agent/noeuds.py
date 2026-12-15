@@ -28,7 +28,7 @@ from app.agent.reponse import (ReponseAgent, SortieModele, brouillon, completer,
 from app.agent.reponse import objets_mesures
 from app.core.guard import SOURCE
 from app.schemas.simulation import ModelProposal
-from app.core.sanitize import sanitize_text, sanitize_tree
+from app.core.sanitize import MAX_MESSAGE_LENGTH, sanitize_text, sanitize_tree
 
 ERREURS_SCHEMA = (ValueError, NotImplementedError, TypeError, openai.BadRequestError)
 ARRET_BUDGET, ARRET_REPETITION, HORS_PLAN = "budget", "repetition", "hors_plan"
@@ -120,7 +120,7 @@ async def _sortie_modele(modele, demande: str, brouillon_modele: str, fiches: li
         sortie = SortieModele.model_validate(sortie) if not isinstance(sortie, SortieModele) else sortie
     except ERREURS_SCHEMA:
         return None
-    sortie.message = sanitize_text(sortie.message, multiline=True)
+    sortie.message = sanitize_text(sortie.message, MAX_MESSAGE_LENGTH, multiline=True)
     sortie.question = sanitize_text(sortie.question) if sortie.question else None
     return sortie if sortie.message.strip() else None
 
