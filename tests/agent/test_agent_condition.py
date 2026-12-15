@@ -150,3 +150,26 @@ def test_plan_ancien_format_sans_condition_est_inchange():
 def test_une_commande_sans_condition_part_comme_avant(monkeypatch):
     run, state, reponse = jouer(monkeypatch, [cible("lamp_1", "turn_on")], f"Allume {LAMPE_1}")
     assert run.sent == ["zigbee2mqtt/sim_maison_lamp_1/set"] and reponse.statut == "fait"
+
+
+@pytest.mark.parametrize("etat,valeur,attendu", [
+    ({"state": "LOCK", "door_state": "closed"}, "LOCKED", True),
+    ({"state": "LOCK", "door_state": "closed"}, "UNLOCKED", False),
+    ({"state": "UNLOCK"}, "LOCKED", False),
+])
+def test_l_etat_reel_du_simulateur_lock_est_compris(etat, valeur, attendu):
+    from app.agent.condition import evaluer
+    assert (evaluer(si("front_door", "egal", valeur), etat, "la porte").resultat == "vrai") is attendu
+
+
+@pytest.mark.parametrize("seuil,comparaison,attendu", [("22", "inferieur", "vrai"), ("15", "inferieur", "faux"),
+                                                       ("15", "superieur", "vrai")])
+def test_thermostat_reel_la_mesure_est_la_temperature_pas_la_consigne(seuil, comparaison, attendu):
+    from app.agent.condition import evaluer
+    etat = {"occupied_heating_setpoint": 19.0, "local_temperature": 19.5, "running_state": "idle", "system_mode": "heat"}
+    assert evaluer(si("t", comparaison, seuil), etat, "le thermostat").resultat == attendu
+
+
+def test_deux_mesures_sans_temperature_est_non_comparable():
+    from app.agent.condition import evaluer
+    assert evaluer(si("c", "inferieur", "30"), {"a": 1, "b": 2}, "le capteur").resultat == "question"

@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from app.agent.plan import Si
 from app.agent.reponse import ETATS
 
-FAMILLES = ({"ON", "OFF"}, {"LOCKED", "UNLOCKED"}, {"OPEN", "CLOSED"})
+FAMILLES = ({"ON", "OFF"}, {"LOCKED", "UNLOCKED", "LOCK", "UNLOCK"}, {"OPEN", "CLOSED"})
 NOMBRE = re.compile(r"-?\d+(?:[.,]\d+)?")
 EN_CLAIR = {"inferieur": "moins de", "superieur": "plus de"}
 
@@ -32,7 +32,13 @@ def _nombre(brut) -> float | None:
     return float(trouve.group().replace(",", ".")) if trouve else None
 
 
+CLES_MESURE = ("local_temperature", "temperature")
+
+
 def _mesure(etat: dict) -> float | None:
+    for cle in CLES_MESURE:
+        if cle in etat and _nombre(etat[cle]) is not None:
+            return _nombre(etat[cle])
     nombres = [v for v in etat.values() if isinstance(v, (int, float)) and not isinstance(v, bool)]
     return float(nombres[0]) if len(nombres) == 1 else None
 
