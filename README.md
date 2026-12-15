@@ -54,6 +54,37 @@ et le Guard reste le seul à publier sur le bus.
   confirmer, jamais) transformés en règles du Guard, prises qui mesurent,
   création d'une fiche depuis le manuel avec essai réel avant activation
   (brouillons dans `config/devices/brouillons`).
+- **Plan verrouillé par schéma** : le plan du modèle est une sortie structurée
+  dont le schéma est construit avec les appareils et les actions de la maison
+  (`schema_plan`, `app/agent/plan.py`) ; une action hors de la maison ne peut
+  pas être écrite. Le modèle propose, le code décide.
+- **Étape par étape** : un ordre sur plusieurs appareils est un plan d'étapes
+  (une par appareil et action). Le Guard juge chaque commande ; la réponse
+  regroupe ce qui est fait, refusé ou non tenté. Au plus 4 passes enchaînées
+  (`MAX_PASSES_CONDITION`), sinon la suite n'est pas tentée (« trop d'étapes
+  enchaînées »).
+- **Conditions « si … alors … »** : une étape peut porter une condition
+  (appareil, comparaison `egal`, `inferieur`, `superieur` ou `fait`, valeur),
+  évaluée par le code sur l'état lu (`app/agent/condition.py`), jamais par le
+  modèle. Condition fausse : rien n'est publié et la réponse dit « Non
+  tentée » avec la raison. Valeur non comparable : une question. Pas de
+  « sinon » : deux étapes aux conditions opposées. Le panneau reçoit un
+  évènement `condition` (valeur lue, branche prise).
+- **Ordres multiples et appareil absent** : la demande est coupée par phrases
+  puis par ordres. Un ordre sur un appareil que la maison n'a pas n'est pas
+  envoyé : la réponse ajoute « Je n'ai rien fait pour : « … ». ».
+- **Confirmation oui/non** : quand le Guard demande une confirmation, la
+  question finit par « Répondez oui ou non. » et le lot reste en attente.
+  « oui » (oui, ouais, ok, d'accord, vas-y, confirme, c'est bon) le rejoue
+  avec la confirmation ; « non » (non, annule, stop, laisse tomber, ne fais
+  rien) répond « D'accord, je n'envoie rien. » ; toute autre phrase est une
+  nouvelle demande.
+- **Fiche d'appareil lisible par l'agent** : l'outil `lire_fiche(device_id)`
+  rend ce qu'est l'appareil et son usage (70 caractères au plus pour `usage`),
+  son branchement, ses droits et ses mesures ; « Aucune fiche pour X. » si
+  l'appareil n'en a pas.
+- **Message du modèle** : gardé jusqu'à 4000 caractères (`MAX_MESSAGE_LENGTH`,
+  `app/core/sanitize.py`) au lieu de 200.
 - **Banc de l'agent** (`bench/agent`) : juge par code, mode itération (ne rejoue
   que les cas jamais joués ou déjà ratés).
 

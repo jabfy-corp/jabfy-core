@@ -32,7 +32,8 @@ flowchart TD
 | Node | Who acts | What it does |
 |---|---|---|
 | `contexte` | code | Resets the run state (plan, batch, verdicts, steps). |
-| `reflechir` | model | One structured-output call returns a `Plan` (`plan.py`): intention `commander`, `lire`, `decrire`, `preciser` or `hors_maison`, targets, question. No tool is bound. If the schema call fails, falls back to a free-text reflection. Publishes the reasoning event. |
+| `confirmation` | code | Only when a batch waits for a yes/no (see Safety); otherwise passes through. |
+| `reflechir` | model | One structured-output call returns a `Plan` (`plan.py`): intention `commander`, `lire`, `decrire`, `preciser` or `hors_maison` (the schema is built from the house actions, `schema_plan`: an action outside the house cannot be written), targets, question. No tool is bound. If the schema call fails, falls back to a free-text reflection. Publishes the reasoning event. |
 | `trouver` | code | Corrects device ids from the request wording (`trouver.py`), validates the plan against the inventory (`valider_plan`), detects "already in that state", turns an unwritable command into a question. |
 | `lire` / `lecture` | code | For `lire` plans, the code itself calls `lire_etat_appareil` for each target. |
 | `agir` | code or model | A `commander` plan with all targets resolved: the code writes the batch (`commande.py`), no model call. Otherwise the model calls tools. A `commander` call naming a device or action outside the plan stops the run as off-plan. Budget: 8 model calls; a repeated identical call stops the run. |
@@ -62,6 +63,7 @@ Who calls the tools:
 | `lister_appareils_piece` | Devices of one room: name and id only, never state. |
 | `lire_etat_appareil` | Current state of one device. |
 | `lire_capteurs_piece` | Sensors of a room (motion, temperature...) with state and last events. |
+| `lire_fiche` | Device sheet: what it is and its usage (data written by the resident), wiring, rights (alone / asks first), measures. « Aucune fiche pour X. » when none. |
 | `lire_capacites_appareil` | Actions a device accepts, with their parameter schema. |
 | `commander` | Declares an ordered batch (`device_id`, `action`, `params`, `delay_ms`). Never executed by a tool node: only the guard subgraph runs it. |
 
@@ -76,8 +78,14 @@ Reads are sanitized and use the live state when available, the run-start snapsho
   refused in the same batch are not attempted and are reported as such. A failure on the bus (`echec`) stops the batch.
 - Verdicts return to the model and to the final wording: the answer says what was executed, refused or not attempted.
 - A `commander` call by the model on a `decrire` plan publishes nothing (`tests/agent/test_agent_decrire.py`).
-- **Not done yet: human confirmation of risky actions.** There is no `confirmation` node and no `interrupt`; it is
-  planned after the demo. Today a refusal comes only from the bus verification engine.
+- **Human confirmation of risky actions.** When the guard asks for a confirmation, the batch is kept (`en_attente`)
+  and the next turn goes through the `confirmation` node first: « oui » replays the batch with the confirmation,
+  « non » answers « D'accord, je n'envoie rien. » and sends nothing, anything else is a new request.
+- **Steps and conditions.** The model plan (`suite` = `agir`) lists steps in `etapes`: per device and action, each with an optional `si`
+  (`device_id`, `comparaison` `egal`/`inferieur`/`superieur`/`fait`, `valeur`). `condition.py` evaluates it on the
+  state read by the code (verdict true, false or question); the model never decides. A false condition publishes
+  nothing and the answer says so. At most `MAX_PASSES_CONDITION` (4) passes in a row.
+- **Order with an absent device** is kept in `plan.ignores`; `repondre` adds « Je n'ai rien fait pour : « ... ». ».
 
 ## Settings
 
