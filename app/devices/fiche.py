@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from app.core.sanitize import sanitize_text
 
 DESCRIPTION_MAX = 200
+USAGE_MAX = 70
 DOSSIER_FICHES = Path(__file__).resolve().parents[2] / "config" / "devices"
 
 
@@ -66,15 +67,16 @@ class Fiche(BaseModel):
     sources: dict[str, Literal["manuel", "appareil", "habitant"]] = Field(default_factory=dict)
     essai: Essai | None = None
     description: str | None = Field(None, max_length=DESCRIPTION_MAX)
+    usage: str | None = Field(None, max_length=USAGE_MAX)
 
-    @field_validator("description")
+    @field_validator("description", "usage")
     @classmethod
-    def _description_propre(cls, texte: str | None) -> str | None:
+    def _texte_propre(cls, texte: str | None) -> str | None:
         if texte is None:
             return None
         texte = texte.strip()
         if sanitize_text(texte, DESCRIPTION_MAX) != texte:
-            raise ValueError("la description ne doit contenir ni retour à la ligne, ni caractère invisible, ni balise")
+            raise ValueError("le texte ne doit contenir ni retour à la ligne, ni caractère invisible, ni balise")
         return texte
 
     def tous_les_alias(self) -> list[str]:
