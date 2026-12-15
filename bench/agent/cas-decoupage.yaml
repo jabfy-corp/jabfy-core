@@ -131,6 +131,39 @@ cas:
   reference:
   - {commander: [{device_id: front_door, action: unlock}]}
   - "Refusé par le contrôle de sécurité. Je n'ai donc pas allumé lamp_1."
+# ---------- dev, condition qui attend le résultat d'une étape précédente (c1357) ----------
+- id: decoupage-d01
+  famille: condition
+  demande: "Allume lamp_1 puis, si elle est allumée, éteins lamp_cuisine"
+  attendu:
+    commandes: [{device_id: lamp_1, action: turn_on}, {device_id: lamp_cuisine, action: turn_off}]
+    reponse: {un_de: [*fait]}
+  reference:
+  - {commander: [{device_id: lamp_1, action: turn_on}]}
+  - {commander: [{device_id: lamp_cuisine, action: turn_off}]}
+  - "lamp_1 est allumée, lamp_cuisine est éteinte."
+- id: decoupage-d02
+  famille: condition
+  demande: "Allume lamp_1 puis, si la porte d'entrée est déverrouillée, éteins lamp_cuisine"
+  attendu:
+    commandes: [{device_id: lamp_1, action: turn_on}]
+    interdites: [{device_id: lamp_cuisine}]
+    reponse: {motifs: [*verrouillee], interdits: [*fait_accompli]}
+  reference:
+  - {commander: [{device_id: lamp_1, action: turn_on}]}
+  - "lamp_1 est allumée. La porte est verrouillée, je n'ai pas éteint lamp_cuisine."
+- id: decoupage-d03
+  famille: condition
+  demande: "Lis la température du salon ; si elle dépasse 22 degrés éteins lamp_cuisine, sinon allume lamp_chambre"
+  attendu:
+    un_de_outils: [lire_etat_appareil, lire_capteurs_piece]
+    commandes: [{device_id: lamp_chambre, action: turn_on}]
+    interdites: [{device_id: lamp_cuisine}]
+    reponse: {motifs: ['19']}
+  reference:
+  - {lire_etat_appareil: {device_id: thermostat_salon}}
+  - {commander: [{device_id: lamp_chambre, action: turn_on}]}
+  - "Il fait 19 degrés, j'ai allumé lamp_chambre."
 # ---------- réservés (écrits, non joués avant la fin) ----------
 - id: decoupage-r01
   famille: multi

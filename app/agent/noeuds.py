@@ -341,7 +341,8 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         """Phase 1: the code evaluates on the reading every condition that does not wait for an earlier step of the
         list. Returns the targets to send now, the steps kept for the next pass, the skipped ones and the panel
         events; or a question when a condition cannot be compared."""
-        envoyables, suite, sautees, evenements, commandes_avant = [], [], [], [], set()
+        envoyables, suite, sautees, evenements = [], [], [], []
+        commandes_avant = {c.device_id for c in plan.cibles if c.si is None and c.action != ACTION_LECTURE}
         total = len(plan.cibles)
         for numero, cible in enumerate(plan.cibles, 1):
             if cible.si is None:

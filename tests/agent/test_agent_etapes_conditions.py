@@ -90,3 +90,10 @@ def test_le_panneau_dit_la_branche_prise_et_la_valeur_lue(monkeypatch):
         "Allume la lampe du salon puis, si elle est allumée, éteins la veilleuse")
     conditions = [e for e in state["etapes"] if e["type"] == "condition"]
     assert [(e["numero"], e["total"], e["branche"], e["lu"]) for e in conditions] == [(2, 2, "prise", "allumée")]
+
+
+def test_la_condition_attend_la_commande_meme_si_le_modele_l_a_ecrite_avant(monkeypatch):
+    run, state, reponse = jouer(
+        monkeypatch, [conditionnee(VEILLEUSE, "turn_off", si(LAMPE, "egal", "ON")), cible(LAMPE, "turn_on")],
+        "Allume la lampe du salon puis, si elle est allumée, éteins la veilleuse")
+    assert sorted(run.sent) == ["zigbee2mqtt/sim_maison_lamp_1/set", "zigbee2mqtt/sim_maison_lamp_2/set"]
