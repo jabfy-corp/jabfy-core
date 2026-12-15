@@ -28,7 +28,7 @@ def construire_graphe(modele, bus, contexte, checkpointer=None, *, journal=None,
     fiches = charger_fiches(getattr(garde, "fiches_dir", DOSSIER_FICHES))
     lectures, commander = creer_outils(contexte, contexte_courant, fiches)
     noeuds = creer_noeuds(modele, modele.bind_tools([*lectures, commander]), bus, contexte, budget_appels,
-                           plan_actif, modele.bind_tools(lectures), garde)
+                           plan_actif, modele.bind_tools(lectures), garde, contexte_courant)
 
     constructeur = StateGraph(MessagesState)
     constructeur.add_node("contexte", noeuds["contexte"])

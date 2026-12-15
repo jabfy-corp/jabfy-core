@@ -64,3 +64,12 @@ def evaluer(si: Si, etat: dict, nom: str) -> Verdict:
     if (mesure < seuil) if si.comparaison == "inferieur" else (mesure > seuil):
         return Verdict("vrai")
     return Verdict("faux", f"la mesure de {nom} est {_forme(mesure)}, pas {EN_CLAIR[si.comparaison]} {_forme(seuil)}")
+
+
+def lu(si: Si, etat: dict) -> str:
+    """La valeur lue, en clair, pour le panneau."""
+    if si.comparaison == "egal":
+        courant = _etat_nomme(str(etat.get("state"))) if etat.get("state") else None
+        return ETATS[courant] if courant else "inconnu"
+    mesure = _mesure(etat)
+    return _forme(mesure) if mesure is not None else "inconnu"
