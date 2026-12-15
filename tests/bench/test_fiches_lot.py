@@ -52,3 +52,9 @@ def test_les_cas_fiches_visent_des_appareils_presents():
         cibles = [r["lire_fiche"]["device_id"] for r in c["reference"] if isinstance(r, dict) and "lire_fiche" in r]
         cibles += [x["device_id"] for r in c["reference"] if isinstance(r, dict) for x in r.get("commander", [])]
         assert cibles and set(cibles) <= appareils & ids_fiches, c["id"]
+
+
+def test_pile_reelle_lit_le_dossier_de_fiches_du_banc():
+    import inspect
+    from bench.agent import reel
+    assert "fiches_dir=DOSSIER_FICHES_BANC" in inspect.getsource(reel.EnvReel.creer)

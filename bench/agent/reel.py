@@ -20,7 +20,7 @@ from app.core.bus_runtime import BusRuntime
 from app.core.config import DEFAULT_BUS_CONFIG
 from app.core.run_journal import RunJournal
 from app.simulation.client import SimulationClient
-from bench.agent.env import trace_depuis_etat
+from bench.agent.env import DOSSIER_FICHES_BANC, trace_depuis_etat
 
 SIM_URL = os.environ.get("JABFY_BANC_SIM", "http://127.0.0.1:8091")
 BROKER = os.environ.get("JABFY_BANC_BROKER", "127.0.0.1:1894")
@@ -122,7 +122,8 @@ class EnvReel:
         self.avant = await asyncio.to_thread(etats_sim)
         self.contexte = await asyncio.to_thread(SimulationClient(SIM_URL).fetch_context)
         self.observateur = Observateur()
-        self.runtime = BusRuntime(load_config(DEFAULT_BUS_CONFIG).policies, mqtt_broker=BROKER)
+        self.runtime = BusRuntime(load_config(DEFAULT_BUS_CONFIG).policies, mqtt_broker=BROKER,
+                                  fiches_dir=DOSSIER_FICHES_BANC)
         self.runtime.start(asyncio.get_running_loop())
         for _ in range(100):
             if self.runtime.connected:
