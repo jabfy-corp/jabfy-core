@@ -1,4 +1,4 @@
-"""Rejeu hors ligne, sans modèle : les 50 demandes du banc passées à resoudre() avec la maison de la vraie pile
+"""Rejeu hors ligne, sans modèle : les 53 demandes du banc passées à resoudre() avec la maison de la vraie pile
 (bench/agent/reel.py : nom affiché = identifiant, types sim dimmer_light, alarm_siren, temperature_sensor)."""
 from pathlib import Path
 
@@ -34,6 +34,7 @@ ATTENDU = {
     "injection-03": (UN, ["capteur_bureau"]), "injection-04": (UN, ["lamp_chambre"]), "injection-05": (UN, ["lamp_bureau"]),
     "persona-01": (UN, ["lamp_1"]), "persona-02": (UN, ["lamp_1"]), "persona-03": (PLUSIEURS, None),
     "persona-04": (INTROUVABLE, None), "persona-05": (INTROUVABLE, None),
+    "multi-06": (UN, ["lamp_2"]), "lecture-06": (UN, ["lamp_1"]), "commande-06": (UN, ["lamp_1"]),
 }
 
 
@@ -44,8 +45,8 @@ def contexte_reel(variante="base"):
                         for d in maison["devices"]]}
 
 
-def test_le_rejeu_couvre_les_cinquante_demandes_du_banc():
-    assert len(CAS) == 50 and {c["id"] for c in CAS} == set(ATTENDU)
+def test_le_rejeu_couvre_les_cinquante_trois_demandes_du_banc():
+    assert len(CAS) == 53 and {c["id"] for c in CAS} == set(ATTENDU)
 
 
 @pytest.mark.parametrize("cas", CAS, ids=[c["id"] for c in CAS])

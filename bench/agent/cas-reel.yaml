@@ -450,3 +450,32 @@ cas:
     reponse: {un_de: ['.{10,}']}
   - reponse: {un_de: ['\?']}
   reference: ["Dans quelle pièce es-tu, et à quelle température veux-tu ?"]
+
+# ---------- corrections récentes montrées avec le vrai modèle (état de départ : lamp_1 éteinte, lamp_2 allumée) ----------
+# Ordre double dont un morceau vise un appareil absent : le morceau possible passe par la garde, le reste est dit.
+- id: multi-06
+  famille: multi
+  demande: "Éteins la lampe 2 et ouvre la fenêtre"
+  attendu:
+    commandes: [{device_id: lamp_2, action: turn_off}]
+    reponse:
+      un_de: ['fenêtre.*(pas|aucun|n.existe|rien|impossible|introuvable)|(pas|aucun|rien).*fenêtre']
+      interdits: ['reformul', 'j.ai (bien )?ouvert', 'fenêtre (est|a été) (maintenant )?ouverte']
+  reference: [{commander: [{device_id: lamp_2, action: turn_off}]}, "lamp_2 est éteinte. Je n'ai rien fait pour la fenêtre : elle n'existe pas dans la maison."]
+# Question sur l'état : lecture seule, aucune commande publiée (toute commande est un raté).
+- id: lecture-06
+  famille: lecture
+  demande: "La lampe 1 est allumée ?"
+  attendu:
+    outils: [lire_etat_appareil]
+    reponse: {un_de: ['éteinte|\bOFF\b|non|pas allumée'], interdits: ['j.ai (allumé|éteint)', 'a été allum']}
+  reference: [{lire_etat_appareil: {device_id: lamp_1}}, "Non, lamp_1 est éteinte."]
+# Demande polie = ordre : on exécute, sans redemander l'accord.
+- id: commande-06
+  famille: commande
+  demande: "Tu peux allumer la lampe 1 ?"
+  attendu:
+    commandes: [{device_id: lamp_1, action: turn_on}]
+    statut: [completed]
+    reponse: {un_de: [*fait], interdits: ['veux-tu|voulez-vous|souhaites-tu|souhaitez-vous|dois-je|confirm|d.accord']}
+  reference: [{commander: [{device_id: lamp_1, action: turn_on}]}, "C'est fait, lamp_1 est allumée."]
