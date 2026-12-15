@@ -2,7 +2,6 @@
 except reflechir, which publishes the reasoning event; commands only go out through the guard subgraph."""
 import json
 import re
-import time
 
 import openai
 from jabfy_bus.core.message import Entity, Value, new_message
@@ -157,7 +156,6 @@ def phrase_confirmation(commande: dict, appareils: dict) -> str:
 
 
 MAX_PASSES_CONDITION = 4
-ATTENTE_RELECTURE_S = 2.0
 
 
 def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_actif: bool = True,
@@ -317,27 +315,16 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
     def _nom_de(device_id: str) -> str:
         return _nom(appareils[device_id]) if device_id in appareils else device_id
 
-    def _lire_maintenant(device_id: str) -> dict | None:
-        if contexte_courant is None:
-            return None
-        try:
-            appareil = next((d for d in contexte_courant().devices if d.id == device_id), None)
-        except Exception:
-            return None
-        return None if appareil is None else dict(getattr(appareil, "state", None) or {})
-
-    def _etat_courant(device_id: str, commande_envoyee: bool = False) -> dict:
-        """L'état relu juste avant l'étape conditionnelle, repli sur le début de la demande. Après une commande
-        sur cet appareil, la maison met un instant à répondre : on relit jusqu'au changement, au plus ATTENTE_RELECTURE_S."""
-        debut = _etat_de(device_id)
-        limite = time.monotonic() + (ATTENTE_RELECTURE_S if commande_envoyee else 0)
-        while True:
-            etat = _lire_maintenant(device_id)
-            if etat is None:
-                return debut
-            if etat != debut or time.monotonic() >= limite:
-                return etat
-            time.sleep(0.25)
+    def _etat_courant(device_id: str) -> dict:
+        """L'état relu juste avant l'étape conditionnelle, repli sur le début de la demande."""
+        if contexte_courant is not None:
+            try:
+                appareil = next((d for d in contexte_courant().devices if d.id == device_id), None)
+            except Exception:
+                appareil = None
+            if appareil is not None:
+                return dict(getattr(appareil, "state", None) or {})
+        return _etat_de(device_id)
 
     def _saute(cible, raison: str) -> dict:
         return {"device_id": cible.device_id, "action": cible.action, "raison": raison}
@@ -399,8 +386,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
                 else:
                     sautees.append(_saute(cible, f"l'étape sur {_nom_de(cible.si.device_id)} n'a pas abouti"))
             else:
-                verdict = _juger(cible, numero, total,
-                                  _etat_courant(cible.si.device_id, cible.si.device_id in faits), evenements)
+                verdict = _juger(cible, numero, total, _etat_courant(cible.si.device_id), evenements)
                 if verdict.resultat == "vrai":
                     envoyables.append(cible.model_copy(update={"si": None}))
                     ici.add(cible.device_id)
