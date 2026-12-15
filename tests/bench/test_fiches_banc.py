@@ -40,4 +40,4 @@ def test_le_prompt_du_banc_contient_le_resume_de_fiche(tmp_path):
 
 def test_lire_fiche_rend_la_fiche_au_banc(tmp_path):
     _, trace = _jouer(tmp_path)
-    assert "Fiche de lamp_1" in json.dumps(trace, ensure_ascii=False, default=str)
+    assert "Lampe 1 du salon (lamp_1)" in json.dumps(trace, ensure_ascii=False, default=str)
