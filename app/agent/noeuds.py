@@ -20,7 +20,8 @@ from app.agent.outils import LotDeCommandes
 from app.agent.plan import MESSAGE_INTROUVABLE, Proposition, QUESTION_PRECISER, QUESTION_REFORMULER, Plan, cibles_lecture, etat_atteint, lecture_seule, schema_plan, valider_plan, vers_plan
 from app.devices.resume import resume_fiche
 from app.agent.prompt import PROMPT_FINAL, PROMPT_PARAMETRES, PROMPT_PLAN, PROMPT_REFLEXION, construire_prompt
-from app.agent.trouver import resoudre, sans_appareil, trouver_appareil
+from app.agent.morceaux import morceaux, question as morceau_question
+from app.agent.trouver import Index, resoudre, sans_appareil, trouver_appareil
 from app.agent.reponse import (ReponseAgent, SortieModele, brouillon, completer, construire_appareils, lecture_fidele,
                                phrase_lecture, phrase_lot_interrompu, phrase_type, statut_depuis_code, non_tentees)
 from app.agent.reponse import objets_mesures
@@ -30,6 +31,8 @@ from app.core.sanitize import sanitize_text, sanitize_tree
 
 ERREURS_SCHEMA = (ValueError, NotImplementedError, TypeError, openai.BadRequestError)
 ARRET_BUDGET, ARRET_REPETITION, HORS_PLAN = "budget", "repetition", "hors_plan"
+A_CONFIRMER_AGENT = "question_devenue_commande"
+PAR_AGENT = "agent"
 NOM_REFLEXION = "reflexion"
 
 
@@ -185,8 +188,9 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         reponse = _derniere_demande(state)
         premiere = attente["commandes"][0]
         conversation = get_config().get("configurable", {}).get("thread_id", "")
-        if OUI.fullmatch(reponse) and garde is not None \
-                and garde.confirmer(conversation, premiere["device_id"], premiere["action"]):
+        par_agent = attente.get("par") == PAR_AGENT
+        if OUI.fullmatch(reponse) and (par_agent or garde is not None
+                                       and garde.confirmer(conversation, premiere["device_id"], premiere["action"])):
             args = {"explication": "Lot confirmé par l'habitant.", "commandes": attente["commandes"]}
             message = AIMessage(content="", tool_calls=[{"name": "commander", "id": "commande-directe", "args": args}])
             return {**libre, "messages": [message], "lot": attente["commandes"], "direct": True,
@@ -279,6 +283,27 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         return {"plan": plan.model_dump(), "statut": "question_code", "appels_llm": appels,
                 "etapes": [{"type": "question", "texte": question}]}
 
+    noms_inventaire = Index(maison_propre).connus
+
+    def appareils_en_question(state: MessagesState) -> set[str]:
+        """Devices named only in pieces of the request that ask a question (« la lampe est allumée ? »)."""
+        questions, ordres = set(), set()
+        fil = state.get("appareils_du_fil") or []
+        for segment, phrase in morceaux(demande_du_tour(state)):
+            ids = set(resoudre(segment, maison_propre, fil).ids)
+            (questions if morceau_question(segment, phrase, noms_inventaire) else ordres).update(ids)
+        return questions - ordres
+
+    def attente_si_question(state: MessagesState, lot: list[dict]) -> dict | None:
+        """A command on a device the habitant only asked about waits for his yes; the guard still judges it."""
+        visees = appareils_en_question(state)
+        if not lot or not any(c["device_id"] in visees for c in lot):
+            return None
+        ordonne = sorted(lot, key=lambda c: c["device_id"] not in visees)
+        return {"statut": A_CONFIRMER_AGENT, "lot": [], "verdicts": [],
+                "en_attente": {"commandes": ordonne, "demande": demande_du_tour(state), "par": PAR_AGENT},
+                "etapes": [{"type": "question_devenue_commande", "commandes": ordonne}]}
+
     async def commande_directe(state: MessagesState) -> dict | None:
         """Commands written by the code from the validated plan, straight to the guard. What the plan leaves
         open (a text or multi-parameter setting) is proposed by the model as data, checked against the device
@@ -321,7 +346,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
                 or not state["messages"][-1].tool_calls:
             directe = await commande_directe(state)
             if directe is not None:
-                return directe
+                return attente_si_question(state, directe.get("lot") or []) or directe
         appels = state.get("appels_llm", 0)
         if appels >= budget_appels:
             return {"statut": ARRET_BUDGET}
@@ -340,6 +365,9 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
             appel = commandes[0]
             reponse = AIMessage(content=reponse.content, tool_calls=[appel], id=reponse.id)
             lot, verdicts = _lot_valide(appel["args"], echelles)
+            attente = attente_si_question(state, lot)
+            if attente is not None:
+                return {**sortie, **attente}
             for brut, valide in zip(appel["args"].get("commandes", []), lot):
                 pct = (brut.get("params") or {}).get(PARAM_POURCENTAGE) if isinstance(brut, dict) else None
                 if pct is not None and PARAM_APPAREIL in valide["params"]:
@@ -397,7 +425,9 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
     async def repondre(state: MessagesState) -> dict:
         if state.get("en_attente"):
             question = phrase_confirmation(state["en_attente"]["commandes"][0], appareils)
-            reponse = ReponseAgent(statut="question", message="J'ai besoin de votre accord.", question=question)
+            message = "Vous m'avez posé une question : je n'ai rien changé." \
+                if state["en_attente"].get("par") == PAR_AGENT else "J'ai besoin de votre accord."
+            reponse = ReponseAgent(statut="question", message=message, question=question)
             return {"statut": "no_action", "reponse": reponse.model_dump(),
                     "messages": [AIMessage(content=f"{reponse.message} {question}")]}
         if state.get("statut") == HORS_PLAN:

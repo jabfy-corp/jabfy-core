@@ -137,11 +137,60 @@ def test_etat_different_la_commande_part(monkeypatch):
     assert ReponseAgent.model_validate(state["reponse"]).statut == "fait"
 
 
-def test_lecture_passe_par_les_outils(monkeypatch):
-    run, state = lancer(monkeypatch, plan("lire", [cible("lamp_1", "unlock")]),
-                        reponses=[test_agent_react.appel("lire_etat_appareil", {"device_id": "lamp_1"}),
-                                  AIMessage(content="Éteinte.")])
-    assert ReponseAgent.model_validate(state["reponse"]).statut == "info" and run.requests == []
+def commande_du_modele(device_id, action, *autres):
+    """The plan as the model writes it in the house schema: the fake model does not turn it into a reading."""
+    return {"suite": "agir", "demande_comprise": "Demande comprise.", "constat": None, "question": None,
+            "etapes": [{"device_id": d, "action": a, "valeur": None, "unite": None, "attente_ms": 0}
+                       for d, a in [(device_id, action), *autres]]}
+
+
+def tour_suivant(run, texte):
+    import asyncio
+    from langchain_core.messages import HumanMessage
+    from app.agent.graphe import config_run
+    return asyncio.run(run.graph.ainvoke({"messages": [HumanMessage(texte)]}, config_run("tour-2", "run")))
+
+
+def test_une_question_ne_devient_pas_une_commande_sans_l_accord_de_l_habitant(monkeypatch):
+    run, state = lancer(monkeypatch, commande_du_modele("lamp_1", "turn_on"), demande="La lampe 1 est allumée ?")
+    reponse = ReponseAgent.model_validate(state["reponse"])
+    assert run.requests == [] and run.sent == []
+    assert reponse.statut == "question" and "oui ou non" in reponse.question
+    tour_suivant(run, "oui")
+    assert run.sent == ["zigbee2mqtt/sim_maison_lamp_1/set"]
+
+
+def test_une_question_puis_non_rien_n_est_envoye(monkeypatch):
+    run, state = lancer(monkeypatch, commande_du_modele("lamp_1", "turn_on"), demande="Est-ce que la lampe 1 est allumée")
+    assert run.requests == []
+    state = tour_suivant(run, "non")
+    assert run.requests == [] and run.sent == []
+
+
+def test_l_accord_donne_a_l_agent_ne_passe_pas_la_garde(monkeypatch):
+    run, state = lancer(monkeypatch, commande_du_modele("front_door", "unlock"),
+                        demande="La porte d'entrée est-elle verrouillée ?")
+    assert run.requests == []
+    tour_suivant(run, "oui")
+    assert len(run.requests) == 1 and run.sent == []
+
+
+def test_une_demande_polie_avec_un_point_d_interrogation_agit(monkeypatch):
+    run, state = lancer(monkeypatch, commande_du_modele("lamp_1", "turn_on"), demande="Tu peux allumer la lampe 1 ?")
+    assert run.sent == ["zigbee2mqtt/sim_maison_lamp_1/set"]
+
+
+def test_un_ordre_a_cote_d_une_question_sur_un_autre_appareil_agit(monkeypatch):
+    run, state = lancer(monkeypatch, commande_du_modele("lamp_1", "turn_on", ("front_door", "lire_etat")),
+                        demande="Allume la lampe 1 et la porte est fermée ?")
+    assert run.sent == ["zigbee2mqtt/sim_maison_lamp_1/set"]
+
+
+def test_sans_plan_la_commande_du_modele_sur_une_question_attend_aussi_l_accord():
+    run = Run([commander(("lamp_1", "turn_on")), AIMessage(content="Allumée.")], plan_actif=False)
+    state = run.ask("La lampe 1 est allumée ?")
+    assert run.requests == [] and run.sent == []
+    assert ReponseAgent.model_validate(state["reponse"]).statut == "question"
 
 
 def test_plan_non_conforme_retombe_sur_la_reflexion_libre(monkeypatch):
