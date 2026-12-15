@@ -49,7 +49,7 @@ class PlanModele(BaseModel):
     demande_comprise: str = Field(description="La demande de l'habitant reformulée en une phrase.")
     etapes: list = Field(default_factory=list)
     constat: str | None = Field(
-        None, max_length=200, description="Ce que la maison ne peut pas faire, dit à l'habitant : appareil qui n'existe pas, "
+        None, description="Ce que la maison ne peut pas faire, dit à l'habitant : appareil qui n'existe pas, "
                           "outil qui manque (météo, courses...). null s'il n'y a rien à dire.")
     question: str | None = Field(None, description="Question courte à poser si suite = preciser, sinon null.")
 

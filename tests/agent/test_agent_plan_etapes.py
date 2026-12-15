@@ -97,9 +97,20 @@ def test_hors_maison_le_constat_va_au_redacteur_et_n_est_pas_montre_tel_quel(mon
     assert "Voici une recette de crêpes" in vus[0]
 
 
-def test_le_constat_est_court():
-    with pytest.raises(ValidationError):
-        PlanMaison.model_validate(sortie("preciser", constat="x" * 201))
+def test_un_constat_long_garde_le_plan():
+    """The grammar does not bound the constat: a bound in the schema alone would drop the whole plan."""
+    plan = PlanMaison.model_validate(sortie("preciser", constat="x" * 250))
+    assert len(plan.constat) == 250
+
+
+def test_un_constat_long_est_coupe_par_le_code_et_le_plan_est_suivi(monkeypatch):
+    long = "Il n'y a pas de ventilateur dans la maison. " + "x" * 250
+    run, state = lancer(monkeypatch, sortie("preciser", constat=long, question="Voulez-vous allumer autre chose ?"),
+                        demande="Allume le ventilateur")
+    reponse = ReponseAgent.model_validate(state["reponse"])
+    assert reponse.question == "Voulez-vous allumer autre chose ?"
+    assert "Il n'y a pas de ventilateur dans la maison." in reponse.message
+    assert len(state["plan"]["constat"]) == 200
 
 
 def _redacteur_espion(monkeypatch, sortie_finale):
