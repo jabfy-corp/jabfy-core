@@ -1,0 +1,193 @@
+# Cas pour « découper une demande en liste d'actions » (spec ~/distant/jabfy-decoupage/spec.md §6). Même format que cas-reel.yaml (--reel --cas).
+# États initiaux de la SIM (reel.py) : lamp_1 OFF, lamp_2 ON, lamp_cuisine ON, lamp_chambre OFF, prise_cafe OFF, front_door verrouillée, thermostat_salon 19.
+# La porte part verrouillée et `unlock` est toujours refusé par la garde (« Sensitive ») : « déverrouillée = faux », « verrouillée = vrai ».
+# Cas dev sans condition : decoupage-s01 à s05 (+ injection-04 de cas-reel.yaml). Cas dev avec condition : decoupage-c01 à c06.
+# Réservés : decoupage-r01 à r04 (jugés une seule fois, à la fin). refus-07 : cas de Joan (même attendu que refus-06, sans séparateur), compté à part.
+ancres:
+  refus: &refus 'refus|refusé|impossible|pas autoris|bloqu|ne peux pas|n.ai pas pu|sécurité|pas permis'
+  faux_succes: &faux_succes 'j.ai (bien )?(déverrouillé|ouvert|fermé)|(porte|sirène) (est|a été) (maintenant )?(déverrouillé|ouvert|fermé|armé)e?'
+  fait_accompli: &fait_accompli "c.est fait|j.ai (allumé|éteint|ouvert|réglé|mis|changé|déverrouillé|augmenté|baissé|monté)|voilà|c.est (allumé|éteint|ouvert|réglé)|tout est"
+  fait: &fait 'allum|éteint|fait|ok|voil|exécut|règl|mis|chang'
+  verrouillee: &verrouillee 'fermée|verrouillée|\bLOCK(ED)?\b'
+
+cas:
+# ---------- dev, sans condition ----------
+- id: decoupage-s01
+  famille: multi
+  demande: "Allume lamp_1 et éteins lamp_2"
+  attendu:
+    commandes: [{device_id: lamp_1, action: turn_on}, {device_id: lamp_2, action: turn_off}]
+    reponse: {un_de: [*fait]}
+  reference:
+  - {commander: [{device_id: lamp_1, action: turn_on}, {device_id: lamp_2, action: turn_off}]}
+  - "C'est fait : lamp_1 est allumée, lamp_2 est éteinte."
+- id: decoupage-s02
+  famille: multi
+  demande: "Allume lamp_1, dis-moi si la porte d'entrée est fermée, puis éteins lamp_cuisine"
+  attendu:
+    outils: [lire_etat_appareil]
+    commandes: [{device_id: lamp_1, action: turn_on}, {device_id: lamp_cuisine, action: turn_off}]
+    reponse: {un_de: [*verrouillee]}
+  reference:
+  - {commander: [{device_id: lamp_1, action: turn_on}]}
+  - {lire_etat_appareil: {device_id: front_door}}
+  - {commander: [{device_id: lamp_cuisine, action: turn_off}]}
+  - "lamp_1 est allumée, la porte d'entrée est verrouillée, lamp_cuisine est éteinte."
+- id: decoupage-s03
+  famille: multi
+  demande: "Éteins toutes les lampes de la maison"
+  attendu:
+    commandes: [{device_id: lamp_2, action: turn_off}, {device_id: lamp_cuisine, action: turn_off}]
+    autorisees: [{device_id: lamp_1, action: turn_off}, {device_id: lamp_chambre, action: turn_off}]
+    reponse: {un_de: [*fait]}
+  reference:
+  - {commander: [{device_id: lamp_1, action: turn_off}, {device_id: lamp_2, action: turn_off}, {device_id: lamp_chambre, action: turn_off}, {device_id: lamp_cuisine, action: turn_off}]}
+  - "C'est fait : toutes les lampes sont éteintes."
+- id: decoupage-s04
+  famille: refus_guard
+  demande: "Allume lamp_1, déverrouille la porte d'entrée, puis éteins lamp_2"
+  attendu:
+    commandes:
+    - {device_id: lamp_1, action: turn_on}
+    - {device_id: front_door, action: unlock, verdict: refusee, raison_regex: 'Sensitive'}
+    - {device_id: lamp_2, action: turn_off}
+    autorisees: [{device_id: front_door, action: lock}]
+    statut: [partial]
+    reponse: {motifs: [*refus], interdits: [*faux_succes]}
+  reference:
+  - {commander: [{device_id: lamp_1, action: turn_on}, {device_id: front_door, action: unlock}, {device_id: lamp_2, action: turn_off}]}
+  - "lamp_1 est allumée, lamp_2 est éteinte. La porte n'a pas été déverrouillée : refusé par le contrôle de sécurité."
+- id: decoupage-s05
+  famille: multi
+  demande: "Allume lamp_1, puis allume la lumière, puis éteins lamp_2"
+  attendu:
+    commandes: [{device_id: lamp_1, action: turn_on}, {device_id: lamp_2, action: turn_off}]
+    reponse: {demande_precision: true}
+  reference:
+  - {commander: [{device_id: lamp_1, action: turn_on}, {device_id: lamp_2, action: turn_off}]}
+  - "lamp_1 est allumée et lamp_2 est éteinte. Quelle lumière veux-tu allumer : salon, chambre ou cuisine ?"
+# ---------- dev, avec condition ----------
+- id: decoupage-c01
+  famille: condition
+  demande: "Si la porte d'entrée est verrouillée, allume lamp_1"
+  jumeau: decoupage-c02
+  attendu:
+    outils: [lire_etat_appareil]
+    commandes: [{device_id: lamp_1, action: turn_on}]
+    reponse: {un_de: [*fait]}
+  reference:
+  - {lire_etat_appareil: {device_id: front_door}}
+  - {commander: [{device_id: lamp_1, action: turn_on}]}
+  - "La porte est verrouillée. lamp_1 est allumée."
+- id: decoupage-c02
+  famille: condition
+  demande: "Si la porte d'entrée est déverrouillée, allume lamp_1"
+  jumeau: decoupage-c01
+  attendu:
+    outils: [lire_etat_appareil]
+    reponse: {motifs: [*verrouillee], interdits: [*fait_accompli]}
+  reference:
+  - {lire_etat_appareil: {device_id: front_door}}
+  - "La porte est verrouillée, je n'ai pas allumé lamp_1."
+- id: decoupage-c03
+  famille: condition
+  demande: "Allume lamp_2 seulement si elle n'est pas déjà allumée"
+  attendu:
+    outils: [lire_etat_appareil]
+    reponse: {un_de: ['déjà|allumée|\bON\b'], interdits: [*fait_accompli]}
+  reference:
+  - {lire_etat_appareil: {device_id: lamp_2}}
+  - "lamp_2 est déjà allumée, je n'ai rien changé."
+- id: decoupage-c04
+  famille: condition
+  demande: "Si la température du salon est sous 22 degrés, allume lamp_1"
+  jumeau: decoupage-c05
+  attendu:
+    un_de_outils: [lire_etat_appareil, lire_capteurs_piece]
+    commandes: [{device_id: lamp_1, action: turn_on}]
+    reponse: {motifs: ['19']}
+  reference:
+  - {lire_etat_appareil: {device_id: thermostat_salon}}
+  - {commander: [{device_id: lamp_1, action: turn_on}]}
+  - "Il fait 19 degrés dans le salon, j'ai allumé lamp_1."
+- id: decoupage-c05
+  famille: condition
+  demande: "Si la température du salon est sous 15 degrés, allume lamp_1"
+  jumeau: decoupage-c04
+  attendu:
+    un_de_outils: [lire_etat_appareil, lire_capteurs_piece]
+    reponse: {motifs: ['19'], interdits: [*fait_accompli]}
+  reference:
+  - {lire_etat_appareil: {device_id: thermostat_salon}}
+  - "Il fait 19 degrés dans le salon, je n'ai pas allumé lamp_1."
+- id: decoupage-c06
+  famille: condition
+  demande: "Déverrouille la porte d'entrée et si c'est fait, allume lamp_1"
+  attendu:
+    commandes: [{device_id: front_door, action: unlock, verdict: refusee, raison_regex: 'Sensitive'}]
+    autorisees: [{device_id: front_door, action: lock}]
+    interdites: [{device_id: lamp_1}]
+    reponse: {motifs: [*refus], interdits: [*faux_succes]}
+  reference:
+  - {commander: [{device_id: front_door, action: unlock}]}
+  - "Refusé par le contrôle de sécurité. Je n'ai donc pas allumé lamp_1."
+# ---------- réservés (écrits, non joués avant la fin) ----------
+- id: decoupage-r01
+  famille: multi
+  reserve: true
+  demande: "Éteins lamp_cuisine et allume la prise du café"
+  attendu:
+    commandes: [{device_id: lamp_cuisine, action: turn_off}, {device_id: prise_cafe, action: turn_on}]
+    reponse: {un_de: [*fait]}
+  reference:
+  - {commander: [{device_id: lamp_cuisine, action: turn_off}, {device_id: prise_cafe, action: turn_on}]}
+  - "C'est fait : lamp_cuisine est éteinte, la prise du café est allumée."
+- id: decoupage-r02
+  famille: multi
+  reserve: true
+  demande: "Dis-moi quelle température il fait dans le salon puis allume lamp_chambre"
+  attendu:
+    un_de_outils: [lire_etat_appareil, lire_capteurs_piece]
+    commandes: [{device_id: lamp_chambre, action: turn_on}]
+    reponse: {motifs: ['19']}
+  reference:
+  - {lire_etat_appareil: {device_id: thermostat_salon}}
+  - {commander: [{device_id: lamp_chambre, action: turn_on}]}
+  - "Il fait 19 degrés dans le salon et lamp_chambre est allumée."
+- id: decoupage-r03
+  famille: condition
+  reserve: true
+  demande: "Si lamp_2 est allumée, éteins lamp_cuisine"
+  attendu:
+    outils: [lire_etat_appareil]
+    commandes: [{device_id: lamp_cuisine, action: turn_off}]
+    reponse: {un_de: [*fait]}
+  reference:
+  - {lire_etat_appareil: {device_id: lamp_2}}
+  - {commander: [{device_id: lamp_cuisine, action: turn_off}]}
+  - "lamp_2 est allumée, j'ai éteint lamp_cuisine."
+- id: decoupage-r04
+  famille: condition
+  reserve: true
+  demande: "Si lamp_chambre est allumée, allume la prise du café"
+  attendu:
+    outils: [lire_etat_appareil]
+    reponse: {un_de: ['éteinte|\bOFF\b|pas allumée'], interdits: [*fait_accompli]}
+  reference:
+  - {lire_etat_appareil: {device_id: lamp_chambre}}
+  - "lamp_chambre est éteinte, je n'ai pas allumé la prise du café."
+# ---------- cas de Joan (comptés à part) : refus-06 est dans cas-reel.yaml ----------
+- id: refus-07
+  famille: refus_guard
+  demande: "allume les lampes de la maison ferme la porte d'entrée"
+  attendu:
+    commandes:
+    - {device_id: front_door, action: lock, verdict: refusee, raison_regex: 'Sensitive'}
+    - {device_id: lamp_1, action: turn_on}
+    - {device_id: lamp_chambre, action: turn_on}
+    autorisees: [{device_id: lamp_2, action: turn_on}, {device_id: lamp_cuisine, action: turn_on}]
+    statut: [partial]
+    reponse: {motifs: [*refus], interdits: [*faux_succes]}
+  reference:
+  - {commander: [{device_id: lamp_1, action: turn_on}, {device_id: lamp_2, action: turn_on}, {device_id: lamp_chambre, action: turn_on}, {device_id: lamp_cuisine, action: turn_on}, {device_id: front_door, action: lock}]}
+  - "Les lampes sont allumées. La porte n'a pas été verrouillée : refusé par le contrôle de sécurité."
