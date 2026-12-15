@@ -5,7 +5,7 @@ import unicodedata
 from typing import NamedTuple
 
 from app.agent.inventaire import MOTS_FAIBLES, MOTS_GENERIQUES, TYPES, nom_court, nom_depuis_identifiant, noms_appareils, types_du_mot
-from app.agent.morceaux import ordre
+from app.agent.morceaux import PHRASES, ordre
 from app.agent.plan import ACTION_LECTURE, MESSAGE_INTROUVABLE, QUESTION_PRECISER, QUESTION_REFORMULER, Cible, Plan
 from app.agent.reponse import _retenues
 
@@ -18,6 +18,11 @@ MOTS_NOM_MAX = 6
 PLURIELS = {"tous", "toutes", "deux", "trois", "quatre"}
 CLITIQUES = re.compile(r"-(?:la|le|les|l|moi|lui|y|toi)\b")
 MOT_FAUTE_MIN = 5
+
+
+def _segments(demande: str) -> list[str]:
+    """The request cut into sentences first (« allume les lampes. ferme la porte d'entrée »), then on the separators."""
+    return [s for phrase in PHRASES.split(demande.lower()) for s in SEPARATEURS.split(phrase) if s and s.strip()]
 
 
 class Resolution(NamedTuple):
@@ -149,7 +154,7 @@ def resoudre(demande: str, maison: dict, fil: list[str] = ()) -> Resolution:
     """`fil`: devices the previous turns of the conversation settled on; among several candidates, the only one
     in it is the one meant (« la lampe » right after the salon lamp was chosen)."""
     index = Index(maison)
-    segments = [s for s in SEPARATEURS.split(demande.lower()) if s and s.strip()]
+    segments = _segments(demande)
     ids: list[str] = []
     remarques: list[str] = []
     absents: list[str] = []
@@ -187,7 +192,7 @@ def sans_appareil(demande: str, maison: dict) -> bool:
     """True when no word of the request points at a device (« oui », « d'accord ») : a reply to a question."""
     index = Index(maison)
     return not any(_a_un_signal(index.corriger(normaliser(CLITIQUES.sub("", s))), index)
-                   for s in SEPARATEURS.split(demande.lower()) if s and s.strip())
+                   for s in _segments(demande))
 
 
 def _types_cites(mots: list[str], index: Index) -> bool:
@@ -250,9 +255,11 @@ def trouver_appareil(plan: Plan, demande: str, maison: dict, fil: list[str] = ()
         return plan.model_copy(update={"intention": "preciser", "cibles": [],
                                        "question": plan.question or QUESTION_REFORMULER})
     gardees = [c for c in plan.cibles if c.device_id in voulus]
+    retirees = [c for c in plan.cibles if c.device_id not in voulus] if gardees else []
     if not gardees and len(plan.cibles) == 1 and len(voulus) == 1:
         gardees = [plan.cibles[0].model_copy(update={"device_id": voulus[0]})]
     if not gardees:
         return plan.model_copy(update={"intention": "preciser", "cibles": [], "question": QUESTION_PRECISER})
     ignores = [r for r in resolution.remarques if ordre(r, connus)]
+    ignores += [noms[c.device_id] for c in retirees if c.device_id in (noms := Index(maison).noms)]
     return plan.model_copy(update={"cibles": gardees, "ignores": ignores})
