@@ -36,6 +36,7 @@ class Plan(BaseModel):
     cibles: list[Cible] = Field(default_factory=list, description="Appareils visés, [] si aucun.")
     question: str | None = Field(None, description="Question courte à poser si intention = preciser, sinon null.")
     constat: str | None = None
+    ignores: list[str] = Field(default_factory=list)
 
 
 class PlanModele(BaseModel):

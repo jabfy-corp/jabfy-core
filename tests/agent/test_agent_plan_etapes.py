@@ -142,7 +142,8 @@ def test_apres_une_commande_le_constat_va_au_redacteur_et_n_est_pas_ajoute(monke
                         demande="Allume la lampe 1 et dis-moi la météo")
     reponse = ReponseAgent.model_validate(state["reponse"])
     assert run.sent == ["zigbee2mqtt/sim_maison_lamp_1/set"]
-    assert reponse.message == "La lampe 1 est allumée."
+    assert "Je n'ai pas d'outil pour la météo." not in reponse.message
+    assert reponse.message == "La lampe 1 est allumée. Je n'ai rien fait pour : « dis-moi la météo »."
     assert any("Je n'ai pas d'outil pour la météo." in v for v in vus)
 
 

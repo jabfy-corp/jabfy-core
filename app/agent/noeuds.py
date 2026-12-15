@@ -423,6 +423,17 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         return non_tentees(commandes, [e for e in debut if e["type"] == "verdict"], appareils)
 
     async def repondre(state: MessagesState) -> dict:
+        sortie = await _repondre(state)
+        ignores = (state.get("plan") or {}).get("ignores") or []
+        if not ignores or "reponse" not in sortie:
+            return sortie
+        phrase = "Je n'ai rien fait pour : " + ", ".join(f"« {sanitize_text(i)} »" for i in ignores) + "."
+        reponse = {**sortie["reponse"], "message": f"{sortie['reponse']['message']} {phrase}"}
+        question = reponse.get("question")
+        texte = f"{reponse['message']} {question}" if question else reponse["message"]
+        return {**sortie, "reponse": reponse, "messages": [AIMessage(content=texte)]}
+
+    async def _repondre(state: MessagesState) -> dict:
         if state.get("en_attente"):
             question = phrase_confirmation(state["en_attente"]["commandes"][0], appareils)
             message = "Vous m'avez posé une question : je n'ai rien changé." \

@@ -5,6 +5,7 @@ import unicodedata
 from typing import NamedTuple
 
 from app.agent.inventaire import MOTS_FAIBLES, MOTS_GENERIQUES, TYPES, nom_court, nom_depuis_identifiant, noms_appareils, types_du_mot
+from app.agent.morceaux import ordre
 from app.agent.plan import ACTION_LECTURE, MESSAGE_INTROUVABLE, QUESTION_PRECISER, QUESTION_REFORMULER, Cible, Plan
 from app.agent.reponse import _retenues
 
@@ -218,7 +219,8 @@ def _a_lire(ids: list[str], demande: str, maison: dict) -> list[str]:
 
 def trouver_appareil(plan: Plan, demande: str, maison: dict, fil: list[str] = ()) -> Plan:
     """Check the model's plan against the request: not found -> the model's own question, else reformulate;
-    several -> ask; one -> keep or fix."""
+    several -> ask; one -> keep or fix. A remark that is an order (« ouvre la fenêtre ») is kept in `ignores`:
+    nothing handles it, the answer says so."""
     if plan.intention not in ("commander", "lire"):
         return plan
     resolution = resoudre(demande, maison, fil)
@@ -239,4 +241,6 @@ def trouver_appareil(plan: Plan, demande: str, maison: dict, fil: list[str] = ()
         gardees = [plan.cibles[0].model_copy(update={"device_id": voulus[0]})]
     if not gardees:
         return plan.model_copy(update={"intention": "preciser", "cibles": [], "question": QUESTION_PRECISER})
-    return plan.model_copy(update={"cibles": gardees})
+    connus = Index(maison).connus
+    ignores = [r for r in resolution.remarques if ordre(r, connus)]
+    return plan.model_copy(update={"cibles": gardees, "ignores": ignores})
