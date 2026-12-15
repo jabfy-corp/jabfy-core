@@ -19,8 +19,8 @@ from app.devices.fiche import DESCRIPTION_MAX, DOSSIER_FICHES, Fiche  # noqa: E4
 from app.devices.resume import detail_fiche, resume_fiche  # noqa: E402
 
 USAGE = "Alimente mon PC de bureau, qui doit rester allumé pour les sauvegardes de nuit."
-RESUME_PRISE = ("branchée sur PC (doit rester allumé) ; mesure Puissance (W), Énergie (kWh) ; "
-                "demande avant : Éteindre, Basculer")
+RESUME_PRISE = ("alimente mon PC de bureau, qui doit rester allumé pour les "
+                "(demande avant : Éteindre, Basculer)")
 
 
 def prise(**en_plus):
@@ -54,17 +54,17 @@ def test_la_fiche_du_depot_est_remplie():
     assert fiche.description and len(fiche.description) <= DESCRIPTION_MAX
 
 
-def test_resume_ecrit_par_le_code_sans_le_texte_libre():
+def test_resume_avec_le_texte_libre_nettoye_et_borne():
     ligne = resume_fiche(prise(description=USAGE))
     print("LIGNE DE RESUME :", ligne)
-    assert ligne == RESUME_PRISE
-    assert "sauvegardes" not in ligne and "\n" not in ligne and len(ligne) <= 160
+    assert ligne == RESUME_PRISE and "sauvegardes" not in ligne
+    assert "\n" not in ligne and len(ligne.split(" (demande")[0]) <= 70
 
 
 def test_resume_d_une_fiche_minimale():
     fiche = Fiche.model_validate({"@context": "x", "id": "a", "title": "A", "@type": "plug",
                                   "actions": {"turn_on": {"rights": {"mode": "autonome"}}}})
-    assert resume_fiche(fiche) == ""
+    assert resume_fiche(fiche) == "plug"
 
 
 def test_le_resume_est_dans_l_inventaire_du_prompt():
@@ -72,7 +72,7 @@ def test_le_resume_est_dans_l_inventaire_du_prompt():
     sans = resume_maison(maison)
     avec = resume_maison(maison, {"salon_prise": RESUME_PRISE})
     ligne = next(l for l in avec.splitlines() if l.startswith("- salon_prise"))
-    assert ligne.endswith(f" — fiche : {RESUME_PRISE}")
+    assert f" : {RESUME_PRISE}. " in ligne
     assert [l for l in avec.splitlines() if not l.startswith("- salon_prise")] == \
            [l for l in sans.splitlines() if not l.startswith("- salon_prise")]
     assert "lire_fiche" in construire_prompt(maison, {"salon_prise": RESUME_PRISE})

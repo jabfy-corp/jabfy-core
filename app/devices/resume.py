@@ -1,10 +1,15 @@
-"""Ce que le modèle sait d'une fiche : une ligne écrite par le code, et le détail rendu par lire_fiche.
-Le texte libre de l'habitant n'est jamais dans la ligne ; dans le détail il est encadré comme une donnée."""
+"""Ce que le modèle sait d'une fiche : une phrase d'une ligne, et le détail rendu par lire_fiche.
+Le texte libre de l'habitant entre dans la phrase nettoyé (une ligne, sans balise ni signe de structure) et borné ;
+les droits sont ajoutés par le code. Dans le détail il est encadré comme une donnée."""
+import re
+
 from app.core.sanitize import sanitize_text
-from app.devices.fiche import Fiche
+from app.devices.fiche import DESCRIPTION_MAX, Fiche
 
 MODES = {"autonome": "sans te demander", "confirmer": "en te demandant", "jamais": "jamais"}
 COURT = 40
+PHRASE_MAX = 70
+_STRUCTURE = str.maketrans({c: " " for c in '→;{}«»"<>`|[]'})
 
 
 def _court(texte: str) -> str:
@@ -15,7 +20,31 @@ def _titre(cle: str, titre: str) -> str:
     return _court(titre) or _court(cle)
 
 
-def resume_fiche(fiche: Fiche) -> str:
+def _libre(texte: str) -> str:
+    propre = sanitize_text(texte, DESCRIPTION_MAX).translate(_STRUCTURE)
+    return " ".join(propre.split())
+
+
+def _morceau(texte: str) -> str:
+    texte = _libre(texte).strip(" .!?,")
+    premier = texte.split(" ")[0] if texte else ""
+    return texte if len(premier) > 1 and premier.isupper() else texte[:1].lower() + texte[1:]
+
+
+def _phrase(fiche: Fiche) -> str:
+    morceaux = []
+    for texte in (fiche.description, fiche.usage):
+        for partie in re.split(r"(?<=[.!?])\s+", texte or ""):
+            if morceau := _morceau(partie):
+                morceaux.append(morceau)
+    phrase = ", ".join(morceaux)
+    if len(phrase) > PHRASE_MAX:
+        phrase = phrase[:PHRASE_MAX]
+        phrase = (phrase.rsplit(" ", 1)[0] if " " in phrase else phrase).strip(" ,")
+    return phrase
+
+
+def _repli(fiche: Fiche) -> str:
     morceaux = []
     objet = fiche.feature_of_interest
     if objet:
@@ -23,13 +52,20 @@ def resume_fiche(fiche: Fiche) -> str:
     if fiche.properties:
         morceaux.append("mesure " + ", ".join(
             f"{_titre(cle, p.title)}" + (f" ({_court(p.unit)})" if p.unit else "") for cle, p in fiche.properties.items()))
+    return " ; ".join(morceaux) if morceaux else _court(fiche.type.replace("_", " "))
+
+
+def resume_fiche(fiche: Fiche) -> str:
+    """Titre (pièce) : « nature et lieu, habitude » écrit par l'habitant (70 caractères au plus), puis les droits ajoutés par le code."""
+    phrase = _phrase(fiche) or _repli(fiche)
+    droits = []
     demandees = [_titre(cle, a.title) for cle, a in fiche.actions.items() if a.rights.mode == "confirmer"]
     if demandees:
-        morceaux.append("demande avant : " + ", ".join(demandees))
+        droits.append("demande avant : " + ", ".join(demandees))
     interdites = [_titre(cle, a.title) for cle, a in fiche.actions.items() if a.rights.mode == "jamais"]
     if interdites:
-        morceaux.append("jamais : " + ", ".join(interdites))
-    return " ; ".join(morceaux)
+        droits.append("jamais : " + ", ".join(interdites))
+    return phrase + (f" ({' ; '.join(droits)})" if droits else "")
 
 
 def detail_fiche(fiche: Fiche) -> str:

@@ -189,6 +189,6 @@ def resume_maison(maison: dict, fiches: dict[str, str] | None = None) -> str:
         actions = " ; ".join([*commandes, *([lecture] if lecture else [])]) \
             or "aucune commande, capteur en lecture seule"
         fiche = (fiches or {}).get(device["id"])
-        lignes.append(f"- {device['id']} — {noms[device['id']]} ({pieces[device['room_id']]}) : {actions}"
-                      + (f" — fiche : {fiche}" if fiche else ""))
+        lignes.append(f"- {device['id']} — {noms[device['id']]} ({pieces[device['room_id']]}) : "
+                      + (f"{fiche}. " if fiche else "") + actions)
     return "\n".join(lignes)
