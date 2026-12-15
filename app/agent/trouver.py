@@ -230,6 +230,20 @@ def _a_lire(ids: list[str], demande: str, maison: dict) -> list[str]:
     return capteurs or porteurs
 
 
+def _recuperes(retirees: list[Cible], gardees: list[Cible], demande: str, index: Index) -> list[Cible]:
+    """Two orders glued without a separator (« allume les lampes de la maison ferme la porte ») make the whole
+    sentence one segment that finds only one kind of device. The model's other targets are given back when
+    the words left once the kept devices' own words are taken out still point at them."""
+    gardes = {c.device_id for c in gardees}
+    propres = set().union(*(index.specifiques[i] | {index.identifiants[i]} for i in gardes), set())
+    propres |= {m for m, types in index.mots_types.items() if types & set().union(*(index.types_de[i] for i in gardes))}
+    pieces = {d["room_id"] for d in index.appareils if d["id"] in gardes}
+    propres |= set().union(*(index.pieces.get(r, set()) for r in pieces), set())
+    reste = [m for m in index.corriger(normaliser(CLITIQUES.sub("", demande))) if m not in propres]
+    trouves, _ = _candidats(reste, index, set())
+    return [c for c in retirees if c.device_id in trouves]
+
+
 def trouver_appareil(plan: Plan, demande: str, maison: dict, fil: list[str] = ()) -> Plan:
     """Check the model's plan against the request: not found -> the model's own question, else reformulate;
     several -> ask; one -> keep or fix. A remark that is an order (« ouvre la fenêtre ») is kept in `ignores`:
@@ -256,6 +270,10 @@ def trouver_appareil(plan: Plan, demande: str, maison: dict, fil: list[str] = ()
                                        "question": plan.question or QUESTION_REFORMULER})
     gardees = [c for c in plan.cibles if c.device_id in voulus]
     retirees = [c for c in plan.cibles if c.device_id not in voulus] if gardees else []
+    if gardees and retirees and len(_segments(demande)) == 1:
+        rendues = _recuperes(retirees, gardees, demande, Index(maison))
+        gardees = [c for c in plan.cibles if c in gardees or c in rendues]
+        retirees = [c for c in retirees if c not in rendues]
     if not gardees and len(plan.cibles) == 1 and len(voulus) == 1:
         gardees = [plan.cibles[0].model_copy(update={"device_id": voulus[0]})]
     if not gardees:
