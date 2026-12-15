@@ -10,6 +10,7 @@ from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, Tool
 from langgraph.config import get_config
 from pydantic import ValidationError
 
+from app.agent.condition import evaluer
 from app.agent.commande import COMMANDES, MODELE, QUESTION, a_proposer, construire_lot
 from app.agent.conversion import PARAM_APPAREIL, PARAM_POURCENTAGE, convertir_luminosite
 from app.agent.etat import MessagesState
@@ -17,13 +18,13 @@ from app.agent.inventaire import nom_court
 from app.devices.fiche import DOSSIER_FICHES, charger_fiches
 from app.agent.guard import INVALIDE, REFUSEE, EXECUTEE, ECHEC, identifiant_run
 from app.agent.outils import LotDeCommandes
-from app.agent.plan import MESSAGE_INTROUVABLE, Proposition, QUESTION_PRECISER, QUESTION_REFORMULER, Plan, cibles_lecture, etat_atteint, lecture_seule, schema_plan, valider_plan, vers_plan
+from app.agent.plan import ACTION_LECTURE, MESSAGE_INTROUVABLE, Proposition, QUESTION_PRECISER, QUESTION_REFORMULER, Cible, Plan, cibles_lecture, etat_atteint, lecture_seule, schema_plan, valider_plan, vers_plan
 from app.devices.resume import resume_fiche
 from app.agent.prompt import PROMPT_FINAL, PROMPT_PARAMETRES, PROMPT_PLAN, PROMPT_REFLEXION, construire_prompt
 from app.agent.morceaux import morceaux, question as morceau_question
 from app.agent.trouver import Index, resoudre, sans_appareil, trouver_appareil
 from app.agent.reponse import (ReponseAgent, SortieModele, brouillon, completer, construire_appareils, lecture_fidele,
-                               phrase_lecture, phrase_lot_interrompu, phrase_type, statut_depuis_code, non_tentees)
+                               phrase_lecture, phrase_lot_interrompu, phrase_type, statut_depuis_code, non_tentees, Appareil, _nom)
 from app.agent.reponse import objets_mesures
 from app.core.guard import SOURCE
 from app.schemas.simulation import ModelProposal
@@ -176,7 +177,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         precedents = [c["device_id"] for c in (state.get("plan") or {}).get("cibles") or []]
         return {"appareils_du_fil": precedents or state.get("appareils_du_fil") or [],"maison": maison, "appels_llm": 0, "statut": "", "lot": [], "courante": None,
                 "verdicts": [], "plan": None, "deja_fait": False, "direct": False, "etapes": [{"type": "debut"}],
-                "refuses": [], "non_tentees": [], "question_precedente": (state.get("reponse") or {}).get("question")}
+                "refuses": [], "non_tentees": [], "sautees": [], "suite_conditionnee": [], "question_precedente": (state.get("reponse") or {}).get("question")}
 
     def confirmation(state: MessagesState) -> dict:
         """The turn after a question from the guard: « oui » replays the stored batch with the confirmation,
@@ -304,6 +305,48 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
                 "en_attente": {"commandes": ordonne, "demande": demande_du_tour(state), "par": PAR_AGENT},
                 "etapes": [{"type": "question_devenue_commande", "commandes": ordonne}]}
 
+    def _etat_de(device_id: str) -> dict:
+        appareil = appareils.get(device_id)
+        return dict(getattr(appareil, "state", None) or {})
+
+    def _nom_de(device_id: str) -> str:
+        return _nom(appareils[device_id]) if device_id in appareils else device_id
+
+    def _saute(cible, raison: str) -> dict:
+        return {"device_id": cible.device_id, "action": cible.action, "raison": raison}
+
+    def _decider_conditions(plan: Plan):
+        """Phase 1: the code evaluates every condition on a reading. Returns the targets to send now, those
+        waiting for a step of the batch, the skipped ones; or a question when a condition cannot be compared."""
+        envoyables, suite, sautees = [], [], []
+        for cible in plan.cibles:
+            if cible.si is None:
+                envoyables.append(cible)
+            elif cible.si.comparaison == "fait":
+                suite.append(cible.model_dump())
+            else:
+                verdict = evaluer(cible.si, _etat_de(cible.si.device_id), _nom_de(cible.si.device_id))
+                if verdict.resultat == "question":
+                    return verdict.texte
+                if verdict.resultat == "vrai":
+                    envoyables.append(cible.model_copy(update={"si": None}))
+                else:
+                    sautees.append(_saute(cible, verdict.texte))
+        return envoyables, suite, sautees
+
+    def _suite_apres_verdicts(state: MessagesState, sautees: list[dict]):
+        """Phase 2: a step tied to an earlier one goes only if the guard executed that one."""
+        faits = {e["device_id"] for e in _depuis_dernier_debut(state.get("etapes", []))
+                 if e["type"] == "verdict" and e.get("verdict") == EXECUTEE}
+        envoyables = []
+        for brut in state["suite_conditionnee"]:
+            cible = Cible.model_validate(brut)
+            if cible.si.device_id in faits:
+                envoyables.append(cible.model_copy(update={"si": None}))
+            else:
+                sautees.append(_saute(cible, f"l'étape sur {_nom_de(cible.si.device_id)} n'a pas abouti"))
+        return envoyables, sautees
+
     async def commande_directe(state: MessagesState) -> dict | None:
         """Commands written by the code from the validated plan, straight to the guard. What the plan leaves
         open (a text or multi-parameter setting) is proposed by the model as data, checked against the device
@@ -319,6 +362,23 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         appels = state.get("appels_llm", 0)
         if not plan.cibles:
             return _question(plan, QUESTION_PRECISER, appels)
+        suite = []
+        sautees = list(state.get("sautees") or [])
+        identifiant = "commande-directe"
+        if any(c.si for c in plan.cibles):
+            if state.get("suite_conditionnee"):
+                identifiant = "commande-directe-2"
+                envoyables, sautees = _suite_apres_verdicts(state, sautees)
+                plan = plan.model_copy(update={"cibles": envoyables})
+            else:
+                decision = _decider_conditions(plan)
+                if isinstance(decision, str):
+                    return _question(plan, decision, appels)
+                envoyables, suite, sautees = decision
+                plan = plan.model_copy(update={"cibles": envoyables})
+            if not any(c.action != ACTION_LECTURE for c in plan.cibles):
+                return {"statut": "no_action", "sautees": sautees, "suite_conditionnee": [],
+                        "etapes": [{"type": "conditions_sautees", "sautees": sautees}]}
         lot = construire_lot(plan, contexte, echelles)
         if lot.statut == MODELE:
             if appels >= budget_appels:
@@ -336,9 +396,9 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
                 "commandes": lot.commandes}
         valides, verdicts = _lot_valide(args, echelles)
         pourcentages.update(lot.pourcentages)
-        message = AIMessage(content="", tool_calls=[{"name": "commander", "id": "commande-directe", "args": args}])
+        message = AIMessage(content="", tool_calls=[{"name": "commander", "id": identifiant, "args": args}])
         return {"messages": [message], "lot": valides, "verdicts": verdicts, "courante": None, "direct": True,
-                "appels_llm": appels,
+                "appels_llm": appels, "sautees": sautees, "suite_conditionnee": suite,
                 "etapes": [{"type": "appel_outil", "outil": "commander", "args": args, "direct": True}]}
 
     async def agir(state: MessagesState) -> dict:
@@ -415,12 +475,14 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         return {"statut": graphe, "reponse": reponse.model_dump(), "messages": [AIMessage(content=texte)]}
 
     def _non_tentees_direct(state: MessagesState, debut: list[dict]) -> list:
+        sautees = [Appareil(device_id=s["device_id"], nom=_nom_de(s["device_id"]), action=s["action"],
+                            resultat="non_tentee", raison=s["raison"]) for s in state.get("sautees") or []]
         if not state.get("direct"):
-            return []
-        commandes = next((appel["args"]["commandes"] for m in _depuis_dernier_humain(state["messages"])
-                          if isinstance(m, AIMessage)
-                          for appel in m.tool_calls if appel["id"] == "commande-directe"), [])
-        return non_tentees(commandes, [e for e in debut if e["type"] == "verdict"], appareils)
+            return sautees
+        commandes = [c for m in _depuis_dernier_humain(state["messages"]) if isinstance(m, AIMessage)
+                     for appel in m.tool_calls if appel["id"].startswith("commande-directe")
+                     for c in appel["args"]["commandes"]]
+        return [*non_tentees(commandes, [e for e in debut if e["type"] == "verdict"], appareils), *sautees]
 
     async def repondre(state: MessagesState) -> dict:
         sortie = await _repondre(state)

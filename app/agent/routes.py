@@ -30,6 +30,8 @@ def apres_lecture(state: MessagesState) -> Literal["agir", "repondre"]:
 
 
 def apres_guard(state: MessagesState) -> Literal["agir", "repondre"]:
+    if state.get("suite_conditionnee") and not state.get("en_attente"):
+        return "agir"
     return "repondre" if state.get("direct") or state.get("en_attente") else "agir"
 
 

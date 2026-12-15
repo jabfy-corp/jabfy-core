@@ -36,7 +36,13 @@ PROMPT_PLAN = (
     "d'une pièce, où se trouve un appareil) est decrire, etapes []. preciser seulement si la demande est ambiguë, avec "
     "une question courte. Si une partie de la demande vise un appareil absent de l'inventaire ou un service que la "
     "maison n'a pas (météo, courses...), dis-le en une phrase dans constat, sinon null. Si l'habitant demande "
-    "d'attendre entre deux ordres, mets la pause en millisecondes dans attente_ms de l'étape qui suit la pause."
+    "d'attendre entre deux ordres, mets la pause en millisecondes dans attente_ms de l'étape qui suit la pause. "
+    "Pour un ordre « si … alors … », garde l'ordre en étape et ajoute le champ si de cette étape : l'appareil à "
+    "regarder (device_id), la comparaison (egal pour un état, inferieur ou superieur pour un nombre, fait si l'ordre "
+    "dépend d'une étape précédente de la demande) et la valeur (état ON, OFF, LOCKED, UNLOCKED, OPEN ou CLOSED, ou "
+    "nombre). Ajoute avant une étape lire_etat de cet appareil, sauf pour fait. Écris seulement la condition : "
+    "n'écris jamais si elle est vraie ou fausse, c'est le code qui la vérifie. Sans condition dans la demande, si "
+    "reste null."
 )
 
 

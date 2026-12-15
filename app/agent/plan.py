@@ -15,6 +15,22 @@ ACTION_LECTURE = "lire_etat"
 ETAT_VISE = {"turn_on": "ON", "turn_off": "OFF", "lock": "LOCKED", "unlock": "UNLOCKED"}
 
 
+COMPARAISONS = ("egal", "inferieur", "superieur", "fait")
+
+
+class Si(BaseModel):
+    """A condition on a command, written by the model and decided by the code: it names a device and what to
+    compare, never whether the condition holds."""
+    model_config = ConfigDict(extra="forbid")
+
+    device_id: str = Field(description="Appareil dont l'état ou le résultat conditionne l'étape.")
+    comparaison: Literal["egal", "inferieur", "superieur", "fait"] = Field(
+        description="egal : l'état de l'appareil vaut valeur ; inferieur / superieur : la mesure de l'appareil est "
+                    "sous / au-dessus de valeur ; fait : l'étape précédente sur cet appareil a réussi.")
+    valeur: str | None = Field(None, description="État (ON, OFF, LOCKED, UNLOCKED, OPEN, CLOSED) ou nombre ; "
+                                                 "null pour fait.")
+
+
 class Cible(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -23,6 +39,7 @@ class Cible(BaseModel):
     valeur: float | int | str | None = Field(None, description="Valeur demandée, null s'il n'y en a pas.")
     unite: str | None = Field(None, description="Unité de la valeur (%, °C), null s'il n'y a pas de valeur.")
     attente_ms: int = Field(0, description="Pause en millisecondes avant cette commande, 0 s'il n'y en a pas.")
+    si: Si | None = Field(None, description="Condition de la commande, null s'il n'y en a pas.")
 
 
 class Plan(BaseModel):
@@ -66,6 +83,8 @@ def schema_plan(actions: list[str]) -> type[PlanModele]:
         valeur=(float | None, Field(None, description="Nombre demandé, null s'il n'y en a pas.")),
         unite=(str | None, Field(None, description="Unité de la valeur (%, °C), null s'il n'y a pas de valeur.")),
         attente_ms=(int, Field(0, description="Pause en millisecondes avant cette étape, 0 s'il n'y en a pas.")),
+        si=(Si | None, Field(None, description="Condition de l'étape (« si … alors … »), null s'il n'y en a pas : "
+                                               "tu écris la condition, le code décide si elle est vraie.")),
     )
     return create_model("PlanMaison", __base__=PlanModele,
                         etapes=(list[Etape], Field(default_factory=list, description="Une étape par appareil et par "
@@ -100,7 +119,8 @@ def _sans_unite(valeur, unite: str | None):
 
 
 def valider_plan(plan: Plan, contexte) -> Plan:
-    inconnus = {c.device_id for c in plan.cibles} - {d.id for d in contexte.devices}
+    inconnus = ({c.device_id for c in plan.cibles} | {c.si.device_id for c in plan.cibles if c.si}) \
+        - {d.id for d in contexte.devices}
     if plan.intention in ("commander", "lire") and inconnus:
         return plan.model_copy(update={"intention": "preciser", "cibles": [], "question": QUESTION_REFORMULER})
     if plan.intention in ("hors_maison", "decrire"):

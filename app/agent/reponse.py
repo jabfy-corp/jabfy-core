@@ -275,7 +275,8 @@ def phrase_lot_interrompu(appareils: list[Appareil]) -> str:
     faits = [_nom_valeur(a) for a in appareils if a.resultat == "executee"]
     refusees = [f"{_nom_valeur(a)}{' : ' + a.raison if a.raison else ''}" for a in appareils
                 if a.resultat in ("refusee", "invalide", "echec")]
-    pas_tentees = [_nom_valeur(a) for a in appareils if a.resultat == "non_tentee"]
+    pas_tentees = [_nom_valeur(a) + (f" ({a.raison})" if a.raison and not a.raison.startswith("Non tentée") else "")
+                   for a in appareils if a.resultat == "non_tentee"]
     parties = [f"{titre} : {sep.join(noms)}." for titre, noms, sep in
                (("Fait", faits, ", "), ("Refusé", refusees, "; "), ("Non tentée", pas_tentees, ", ")) if noms]
     return " ".join(parties)
