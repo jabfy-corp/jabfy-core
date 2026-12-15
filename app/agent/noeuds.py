@@ -101,14 +101,16 @@ def _entree_agir(prompt: str, messages: list, plan: dict | None = None) -> list:
 
 
 async def _sortie_modele(modele, demande: str, brouillon_modele: str, fiches: list,
-                         resultats: list[str] = ()) -> SortieModele | None:
+                         resultats: list[str] = (), constat: str | None = None) -> SortieModele | None:
     """One schema-constrained call; any non-conforming output returns None and the draft is used."""
     faits = json.dumps([f.model_dump(include={"nom", "grandeur", "valeur", "unite", "resultat", "raison"})
                         for f in fiches], ensure_ascii=False)
     entree = [SystemMessage(content=PROMPT_FINAL), HumanMessage(
         content=f"Demande : {demande}\nFaits : {faits}\n"
                 + (f"Résultats des outils : {json.dumps(list(resultats), ensure_ascii=False)}\n" if resultats else "")
-                + f"Ton brouillon : {brouillon_modele}")]
+                + f"Ton brouillon : {brouillon_modele}"
+                + (f"\nNote du plan, écrite avant d'agir, à ne redire que si les faits la confirment : {constat}"
+                   if constat else ""))]
     try:
         sortie = await modele.with_structured_output(SortieModele).ainvoke(entree)
         sortie = SortieModele.model_validate(sortie) if not isinstance(sortie, SortieModele) else sortie
@@ -432,11 +434,15 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
                                       pourcentages, echelles, demande, mesures)
         interrompu = _non_tentees_direct(state, debut)
         lues = [f for f in fiches if f.resultat == "lu"]
+        plan_brut = state.get("plan")
+        constat = (plan_brut or {}).get("constat")
+        commande = plan_brut is not None and _commande_dans(Plan.model_validate(plan_brut))
         if brouillon_modele is None and not interrompu:
             brouillon_modele = brouillon(_depuis_dernier_humain(state["messages"]))
             resultats = [m.content for m in humains if isinstance(m, ToolMessage)] \
                 if (state.get("plan") or {}).get("intention") == "decrire" else []
-            modele_sortie = await _sortie_modele(modele, demande, brouillon_modele, fiches, resultats)
+            modele_sortie = await _sortie_modele(modele, demande, brouillon_modele, fiches, resultats,
+                                                 constat if commande else None)
             if modele_sortie is not None:
                 brouillon_modele, question = modele_sortie.message, modele_sortie.question
         fiches = [*fiches, *interrompu]
@@ -447,8 +453,7 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
             brouillon_modele = " ".join(p for p in (phrase_lecture(lues), phrase_type(statut, fiches)) if p)
         message = phrase_lot_interrompu(fiches) if interrompu else completer(
             brouillon_modele.strip() or phrase_type(statut, fiches), fiches, phrase_type(statut, fiches))
-        constat = (state.get("plan") or {}).get("constat")
-        if constat and constat not in message:
+        if constat and not commande and constat not in message:
             message = f"{message} {constat}"
         reponse = ReponseAgent(statut=statut, message=message, appareils=fiches, question=question)
         sortie["reponse"] = reponse.model_dump()
@@ -457,6 +462,11 @@ def creer_noeuds(modele, modele_outils, bus, contexte, budget_appels: int, plan_
         return sortie
 
     return {"contexte": contexte_noeud, "confirmation": confirmation, "reflechir": reflechir, "trouver": trouver, "lire": lire, "agir": agir, "repondre": repondre}
+
+
+def _commande_dans(plan: Plan) -> bool:
+    """A plan with a command: its constat was written before the guard spoke, so it is never said as is."""
+    return plan.intention == "commander" and len(cibles_lecture(plan)) < len(plan.cibles)
 
 
 def _depuis_dernier_debut(etapes: list[dict]) -> list[dict]:

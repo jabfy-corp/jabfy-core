@@ -102,14 +102,37 @@ def test_le_constat_est_court():
         PlanMaison.model_validate(sortie("preciser", constat="x" * 201))
 
 
-def test_ordre_fait_et_outil_manquant_les_deux_sont_dits(monkeypatch):
+def _redacteur_espion(monkeypatch, sortie_finale):
+    vus = []
+    monkeypatch.setattr(test_agent_plan.ModelePlan, "with_structured_output", lambda self, schema, **kw: (
+        test_agent_plan.RunnableLambda(lambda _: test_agent_plan.sortie_plan(schema, self.plan))
+        if issubclass(schema, test_agent_plan.PlanModele)
+        else test_agent_plan.RunnableLambda(lambda entree: vus.append(entree[-1].content) or sortie_finale)))
+    return vus
+
+
+def test_garde_refuse_et_constat_de_succes_la_phrase_n_est_pas_dite(monkeypatch):
+    """The constat is written before anything runs: after a command, only the verdicts say what happened."""
+    vus = _redacteur_espion(monkeypatch, None)
+    run, state = lancer(monkeypatch, sortie("agir", [etape("front_door", "unlock")],
+                                            constat="La porte d'entrée est déverrouillée."),
+                        demande="Déverrouille la porte d'entrée")
+    reponse = ReponseAgent.model_validate(state["reponse"])
+    assert len(run.requests) == 1 and run.sent == []
+    assert "La porte d'entrée est déverrouillée." not in reponse.message
+    assert "La porte d'entrée est déverrouillée." not in state["messages"][-1].content
+    assert any("La porte d'entrée est déverrouillée." in v for v in vus)
+
+
+def test_apres_une_commande_le_constat_va_au_redacteur_et_n_est_pas_ajoute(monkeypatch):
+    vus = _redacteur_espion(monkeypatch, SortieModele(message="La lampe 1 est allumée.", question=None))
     run, state = lancer(monkeypatch, sortie("agir", [etape("lamp_1", "turn_on")],
                                             constat="Je n'ai pas d'outil pour la météo."),
-                        sortie=SortieModele(message="La lampe 1 est allumée.", question=None),
                         demande="Allume la lampe 1 et dis-moi la météo")
     reponse = ReponseAgent.model_validate(state["reponse"])
     assert run.sent == ["zigbee2mqtt/sim_maison_lamp_1/set"]
-    assert "Je n'ai pas d'outil pour la météo." in reponse.message
+    assert reponse.message == "La lampe 1 est allumée."
+    assert any("Je n'ai pas d'outil pour la météo." in v for v in vus)
 
 
 def test_un_plan_interne_garde_son_chemin_par_la_garde(monkeypatch):
